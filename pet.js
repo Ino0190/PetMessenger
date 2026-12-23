@@ -22,6 +22,22 @@ const PET = {
 };
 
 
+// しぐさの長さ（秒）。画面のコマ数ではなく時間で決める。
+// 以前はコマ数で数えていたので、毎秒120コマの端末では半分の長さになっていた
+const GESTURE_SEC = {
+  eat: 2.2,          // おやつが出てから食べ終わるまで（その間はその場にいる）
+  lookWindow: 3.0,   // 窓に着いてから、背伸びして外を見ている時間
+  walkLimit: 6.0,    // 窓まで歩く時間の上限（着けなかったらあきらめる）
+  lyingOnRug: 3.3,
+  stretch: 2.5,
+  hopping: 2.0,
+  sitting: 4.2,
+  sleep: 8.0,
+  reading: 5.8,
+  watering: 4.2,
+  play: 1.3,
+};
+
 // ペットの行動パターン
 const PET_STATES = ['idle', 'wander', 'sleep', 'play', 'eat'];
 const MOOD_TABLE = [
@@ -94,8 +110,13 @@ function initPet() {
 }
 
 
+let petLastTs = null; // 前のコマの時刻（しぐさと絵文字の残り時間を、秒で減らすため）
+
 function petLoop(ts) {
-  PET.bobPhase += 0.05;
+  // 前のコマからの経過秒。別のタブから戻った直後などに一気に進まないよう、0.1秒までにする
+  const dt = petLastTs == null ? 0 : Math.min(0.1, Math.max(0, (ts - petLastTs) / 1000));
+  petLastTs = ts;
+  // ゆれの進み（PET.bobPhase）は、room.js の animate() が時間で進める
   // 移動（3D版ではroom.jsのanimate()が処理するので座標同期のみ）
   const dx = PET.targetX - PET.x;
   const dy = PET.targetY - PET.y;
@@ -103,7 +124,7 @@ function petLoop(ts) {
   // （伸び・跳ね・おやつ等が1フレームでwanderに戻される「一瞬で残像」バグの対策）
   const stationary = PET.state === 'sleep' || PET.state === 'lyingOnRug' || PET.state === 'sitting'
     || PET.state === 'reading' || PET.state === 'watering'
-    || PET.state === 'stretch' || PET.state === 'hopping' || PET.state === 'eat';
+    || PET.state === 'stretch' || PET.state === 'hopping' || PET.state === 'eat' || PET.state === 'bath';
   // しきい値は3D側の到着判定(3D 0.05 = 論理座標 0.01)より大きくする。
   // 小さいと到着後の残差で永遠にwander扱いになる
   if (!stationary && (Math.abs(dx) > 0.012 || Math.abs(dy) > 0.012)) {
@@ -113,23 +134,27 @@ function petLoop(ts) {
   } else if (PET.state === 'wander') {
     PET.state = 'idle';
   }
-  // 状態タイマー
+  // 状態タイマー（残り秒）
   if (PET.stateTimer > 0) {
-    PET.stateTimer--;
-    if (PET.stateTimer === 0) {
-      // ポーズリセット（腹這い・読書・水やり等から戻す。小道具も片付ける）
+    PET.stateTimer -= dt;
+    if (PET.stateTimer <= 0) {
+      PET.stateTimer = 0;
+      // ポーズリセット（腹這い・読書・水やり・眠り等から戻す。小道具も片付ける）
       if ((PET.state === 'lyingOnRug' || PET.state === 'lookWindow' || PET.state === 'stretch' || PET.state === 'hopping' || PET.state === 'sitting'
-           || PET.state === 'reading' || PET.state === 'watering')
+           || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'sleep')
           && typeof resetPetPose === 'function') {
         resetPetPose();
       }
       PET.state = 'idle';
     }
   }
-  // リアクションタイマー
+  // リアクションタイマー（気持ちの絵文字を出しておく残り秒）
   if (PET.reactionTimer > 0) {
-    PET.reactionTimer--;
-    if (PET.reactionTimer === 0) PET.reaction = null;
+    PET.reactionTimer -= dt;
+    if (PET.reactionTimer <= 0) {
+      PET.reactionTimer = 0;
+      PET.reaction = null;
+    }
   }
   petAnimFrame = requestAnimationFrame(petLoop);
 }
@@ -271,6 +296,11 @@ function petAction(action) {
     showToast('ミハルは おでかけちゅう だよ');
     return;
   }
+  // おけが出てから片付くまでは、ほかのことをさせない（おゆにしずんだ姿のまま、おふろを終わらせる）
+  if (typeof bathGroup !== 'undefined' && bathGroup) {
+    showToast(PET.name + 'は おふろちゅう だよ');
+    return;
+  }
   // 別のモード中に他のコマンドを選んだら、前のモードを自動で解除する
   // （「やめる」ボタンを押さなくても切り替えられる）
   if (typeof playMode !== 'undefined' && playMode && action !== 'play') {
@@ -291,9 +321,9 @@ function petAction(action) {
       PET.hunger = Math.min(100, PET.hunger + 20);
       PET.happy = Math.min(100, PET.happy + 5);
       PET.state = 'eat';
-      PET.stateTimer = 60;
+      PET.stateTimer = GESTURE_SEC.eat;
       PET.reaction = '😋';
-      PET.reactionTimer = 40;
+      PET.reactionTimer = 1.5;
       if (typeof showSnack3D === 'function') showSnack3D();
       showToast('おやつ あげたよ！');
       break;
@@ -304,7 +334,7 @@ function petAction(action) {
       PET.clean = Math.min(100, PET.clean + 30);
       PET.happy = Math.min(100, PET.happy + 5);
       PET.reaction = '✨';
-      PET.reactionTimer = 50;
+      PET.reactionTimer = 1.7;
       if (typeof showBath3D === 'function') showBath3D();
       showToast('おふろに はいるよ！');
       break;
@@ -326,6 +356,8 @@ function autoAction() {
   if (PET.delivering || (PET.state !== 'idle' && PET.state !== 'wander')) return;
   // 遊ぶモード中は自律行動しない
   if (typeof playMode !== 'undefined' && playMode) return;
+  // おけが出てから片付くまでは、ほかのしぐさを始めない（おふろの途中で歩いて行ってしまわないように）
+  if (typeof bathGroup !== 'undefined' && bathGroup) return;
   // 寝ている/横になっている/読書・水やり中なら何もしない（stateTimerで自然に起きるのを待つ）
   if (PET.state === 'sleep' || PET.state === 'lyingOnRug' || PET.state === 'sitting'
     || PET.state === 'reading' || PET.state === 'watering') return;
@@ -339,46 +371,49 @@ function autoAction() {
     PET.targetX = 0.15 + Math.random() * 0.7;
     PET.targetY = 0.6 + Math.random() * 0.25;
   } else if (r < 0.22 && PET.hunger < 40) {
-    // お腹すいた → ボウルに行く
-    PET.targetX = 0.2;
-    PET.targetY = 0.78;
-    PET.reaction = '🍽️';
-    PET.reactionTimer = 40;
+    // お腹すいた → ボウルの手前まで行って、ボウルの方を向く（ボウルの上には立たない。room.js の startBowlVisit）
+    if (typeof startBowlVisit === 'function') startBowlVisit();
   } else if (r < 0.35) {
     // 窓を見に行く
     PET.targetX = 0.5;
     PET.targetY = 0.25;
     PET.state = 'lookWindow';
-    PET.stateTimer = 100;
+    // 外を見ている時間は、窓に着いてから数える（room.js の animate で GESTURE_SEC.lookWindow を入れ直す）。
+    // 以前は歩く時間も含めて数えていたので、背伸びが1秒足らずで終わっていた
+    PET.stateTimer = GESTURE_SEC.walkLimit;
+    PET.windowArrived = false;
     PET.reaction = '🪟';
-    PET.reactionTimer = 40;
+    PET.reactionTimer = 1.5;
   } else if (r < 0.50) {
     // ラグでゴロン（ラグの近くにいる時だけ）
-    const onRug = Math.abs(PET.x - 0.5) < 0.15 && Math.abs(PET.y - 0.6) < 0.15;
-    if (onRug) {
+    // カーペットの場所は、部屋の置き方で変わる（room.js の petOnRug が知っている）
+    const onRug = (typeof petOnRug === 'function') ? petOnRug() : (Math.abs(PET.x - 0.5) < 0.15 && Math.abs(PET.y - 0.6) < 0.15);
+    // 冬は、startKotatsuLie が こたつまで歩かせて、足を入れて寝転がらせる（room.js）。こたつが無ければ、その場で寝転がる
+    if (onRug && !(typeof startKotatsuLie === 'function' && startKotatsuLie())) {
       PET.targetX = PET.x;
       PET.targetY = PET.y;
       PET.state = 'lyingOnRug';
-      PET.stateTimer = 200;
+      PET.stateTimer = GESTURE_SEC.lyingOnRug;
+      if (typeof petFaceOnRug === 'function') petFaceOnRug('lyingOnRug'); // ちゃぶ台に沿って寝転がる
       PET.reaction = '😴';
-      PET.reactionTimer = 50;
+      PET.reactionTimer = 1.7;
     }
   } else if (r < 0.58) {
     // 伸び（その場でバンザイ）
     PET.targetX = PET.x;
     PET.targetY = PET.y;
     PET.state = 'stretch';
-    PET.stateTimer = 150;
+    PET.stateTimer = GESTURE_SEC.stretch;
     PET.reaction = '🙆';
-    PET.reactionTimer = 80;
+    PET.reactionTimer = 2.7;
   } else if (r < 0.64) {
     // 跳ねる（その場でぴょんぴょん）
     PET.targetX = PET.x;
     PET.targetY = PET.y;
     PET.state = 'hopping';
-    PET.stateTimer = 120;
+    PET.stateTimer = GESTURE_SEC.hopping;
     PET.reaction = '🎵';
-    PET.reactionTimer = 60;
+    PET.reactionTimer = 2;
   } else if (r < 0.70) {
     // 本棚から本を取ってきてラグで読む
     if (typeof startReading === 'function') startReading();
@@ -387,21 +422,27 @@ function autoAction() {
     if (typeof startWatering === 'function') startWatering();
   } else if (r < 0.80) {
     // ラグの上で座る（ラグの近くにいる時だけ）
-    const onRug = Math.abs(PET.x - 0.5) < 0.15 && Math.abs(PET.y - 0.6) < 0.15;
+    // カーペットの場所は、部屋の置き方で変わる（room.js の petOnRug が知っている）
+    const onRug = (typeof petOnRug === 'function') ? petOnRug() : (Math.abs(PET.x - 0.5) < 0.15 && Math.abs(PET.y - 0.6) < 0.15);
     if (onRug) {
       PET.targetX = PET.x;
       PET.targetY = PET.y;
       PET.state = 'sitting';
-      PET.stateTimer = 250;
+      PET.stateTimer = GESTURE_SEC.sitting;
+      if (typeof petFaceOnRug === 'function') petFaceOnRug('sitting'); // ちゃぶ台に向かって座る
       PET.reaction = '😊';
-      PET.reactionTimer = 40;
+      PET.reactionTimer = 1.5;
     }
-  } else if (r < 0.88) {
-    // 寝る
+  } else if (r < 0.88 && !(typeof startBedSleep === 'function' && startBedSleep())) {
+    // 寝る。ベッドがあるときは、上の startBedSleep が、ベッドまで歩かせて かけ布団をかけて眠らせる（room.js）。
+    // ベッドが無いときは、その場で すわったまま目を閉じて、こっくりこっくりする（姿は room.js の animate で作る）
     PET.targetX = PET.x;
     PET.targetY = PET.y;
     PET.state = 'sleep';
-    PET.stateTimer = 120;
+    PET.stateTimer = GESTURE_SEC.sleep;
+    // 眠っている間は、ずっと 💤 を出しておく
+    PET.reaction = '💤';
+    PET.reactionTimer = GESTURE_SEC.sleep;
   }
 }
 
@@ -431,6 +472,8 @@ function updateUI() {
   if (sendBtn) sendBtn.textContent = '📨 ' + PET.name + 'におねがいする';
   const diaryTitle = document.querySelector('.diary-card h3');
   if (diaryTitle) diaryTitle.textContent = '📔 ' + PET.name + 'のひみつにっき';
+  // 名前の長さで上の帯の高さが変わることがあるので、その下に置くもの（絵文字・スピーカーのボタン）の位置を測り直す
+  if (typeof measureReactionArea === 'function') measureReactionArea();
 }
 
 // 保存
@@ -545,7 +588,7 @@ function startDelivery(to, callback) {
         // 3D演出: ドアから帰ってくる
         if (typeof deliveryReturn === 'function') deliveryReturn();
         PET.reaction = '📬';
-        PET.reactionTimer = 60;
+        PET.reactionTimer = 2;
         PET.happy = Math.min(100, PET.happy + 10);
         updateUI();
         savePet();
@@ -632,24 +675,25 @@ function onPettingMove(e) {
         // リアクション（段階的に喜ぶ）
         if (petStrokes === 1) {
           PET.reaction = '😊';
-          PET.reactionTimer = 30;
+          PET.reactionTimer = 1.5;
         } else if (petStrokes === 3) {
           PET.reaction = '😆';
-          PET.reactionTimer = 30;
+          PET.reactionTimer = 1.5;
         } else if (petStrokes === 5) {
           PET.reaction = '❤️';
-          PET.reactionTimer = 40;
+          PET.reactionTimer = 1.5;
           // ゴロン！
           if (typeof petRollOver === 'function') petRollOver();
         } else if (petStrokes > 5 && petStrokes % 3 === 0) {
           PET.reaction = '💕';
-          PET.reactionTimer = 30;
+          PET.reactionTimer = 1.5;
         }
 
         // 小さく揺れる（喜びの表現）
-        if (petGroup && !pettingAnim) {
-          petGroup.rotation.z = Math.sin(petStrokes * 2) * 0.08;
-          setTimeout(() => { if (petGroup) petGroup.rotation.z = 0; }, 150);
+        // （傾きは petAdd に足す。room.js の animate が、ふだんの姿勢にこの分を足して描く）
+        if (petGroup && !pettingAnim && typeof petAdd !== 'undefined') {
+          petAdd.rz = Math.sin(petStrokes * 2) * 0.08;
+          setTimeout(() => { if (!pettingAnim) petAdd.rz = 0; }, 150);
         }
       }
     } else {
@@ -673,7 +717,7 @@ function wakeUpPet() {
   PET.state = 'idle';
   PET.stateTimer = 0;
   PET.reaction = '😳';
-  PET.reactionTimer = 30;
+  PET.reactionTimer = 1.5;
   showToast(PET.name + ' おきたよ！');
   // 3Dのポーズを完全にリセット（体の回転・頭・手足すべて立ち姿に戻す）
   if (typeof resetPetPose === 'function') {

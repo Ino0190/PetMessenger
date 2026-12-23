@@ -20,6 +20,54 @@ function normRoom(value) {
     .replace(/\s+/g, '');
 }
 
+// つながる相手は、URL の ?room=コード で決まる（あいことばの手入力はやめた）。
+// 同じコードのURLを開いた人どうしが、あて先の一覧に出る。コードのないURLで開いた人は「ひとり」。
+// コードに使えるのは半角の英小文字・数字・ハイフンの3〜40文字（以前のあいことば "tamabi" もそのまま使える）
+function roomFromUrl() {
+  const code = normRoom(new URLSearchParams(location.search).get('room'));
+  return /^[a-z0-9-]{3,40}$/.test(code) ? code : '';
+}
+
+// 新しいコードを作る（pet-年月日-ランダム5文字）。見分けにくい字（0とo、1とl など）は使わない
+function newRoomCode() {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const buf = new Uint32Array(5);
+  crypto.getRandomValues(buf);
+  let rand = '';
+  buf.forEach((n) => { rand += chars[n % chars.length]; });
+  const d = new Date();
+  const ymd = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  return 'pet-' + ymd + '-' + rand;
+}
+
+// コードからURLを作る（今開いているページの場所に ?room=コード を付ける）
+function roomUrl(code) {
+  return location.href.split('#')[0].split('?')[0] + '?room=' + encodeURIComponent(code);
+}
+
+// 新しいURLを作って、そのURLに移る（移った先のメール欄に、配るURLが出る）
+function createRoomUrl() {
+  location.assign(roomUrl(newRoomCode()));
+}
+
+// 配るURLをコピーする
+async function copyRoomUrl() {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(roomUrl(myRoom));
+    copied = true;
+  } catch (e) {
+    // クリップボードが使えない環境では、URLの欄を選んでコピーする
+    const box = document.getElementById('roomUrlBox');
+    if (box) {
+      box.focus();
+      box.select();
+      try { copied = document.execCommand('copy'); } catch (e2) { /* ignore */ }
+    }
+  }
+  showToast(copied ? 'URLを コピーしたよ' : 'URLを えらんだよ。コピーしてね');
+}
+
 // 色文字列のサニタイズ（style属性内に入れるためhex/rgbのみ許可、それ以外は無色）
 function safeColor(value) {
   const v = String(value == null ? '' : value).trim();
@@ -35,6 +83,17 @@ let myOwnerName = null;
 let myRoom = null;
 let unsubInbox = null; // Firestoreリスナー解除用
 let inboxInitialized = false; // 初回ロード完了フラグ
+
+// ── つないでいる人（いま、同じURLを開いている人）──
+// 各自が、自分の登録（users/{自分}）の lastSeen を PRESENCE_BEAT_MS ごとに書き直す。
+// lastSeen が PRESENCE_ALIVE_MS 以内の人を「つないでいる人」として出す。
+// 書き直しの間隔を短くすると、出入りは早く分かるが、読み取りの回数が「人数×人数」で増える
+// （だれか1人が書くたびに、同じURLの全員が1回読む）。3分ごとなら、16人で1時間に約5,000回。
+const PRESENCE_BEAT_MS = 3 * 60 * 1000;
+const PRESENCE_ALIVE_MS = 7 * 60 * 1000;
+let roomUsers = [];          // 同じURLの人（自分を除く）: { id, petName, ownerName, petAnimal, petColor, lastSeenMs, online }
+let lastPresenceBeat = 0;    // 最後に lastSeen を書いた時刻
+let presenceStarted = false;
 
 const MAIL_STORE = {
   inbox: [],
@@ -56,14 +115,14 @@ async function initMail() {
       myPetColor = cfg.color || '#ffb347';
       myPetAnimal = cfg.animal || 'bear';
       myOwnerName = cfg.ownerName || '';
-      myRoom = normRoom(cfg.room || '');
     } else {
       myPetName = PET.name || 'ミハル';
       myPetColor = '#ffb347';
       myPetAnimal = 'bear';
       myOwnerName = '';
-      myRoom = '';
     }
+    // つながる相手は、開いたURLのコードで決まる（前に保存したあいことばは使わない）
+    myRoom = roomFromUrl();
 
     // Firestoreにユーザー情報を登録
     await db.collection('users').doc(myUserId).set({
@@ -73,7 +132,9 @@ async function initMail() {
       ownerName: myOwnerName,
       room: myRoom,
       lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
+      online: true,
     }, { merge: true });
+    lastPresenceBeat = Date.now();
 
     // ローカルの送信済みを復元
     const savedSent = localStorage.getItem('postpet_sent');
@@ -106,6 +167,8 @@ async function initMail() {
     renderMyId();
     // ユーザーリストを取得してプルダウンに表示
     loadUserList();
+    // 「いま つないでいる」ことを、決まった間隔で知らせはじめる
+    startPresence();
     renderMailList();
 
   } catch (err) {
@@ -144,16 +207,19 @@ function startInboxListener() {
           // 今のクラスルーム以外からのメールは演出・通知しない
           const sameRoom = !myRoom || msg.room === myRoom;
           if (!msg.fromPet && sameRoom) {
-            showToast('📬 ' + (msg.fromPetName || msg.from) + 'が メールを とどけてきたよ！');
+            showToast(msg.bottle
+              ? '🍾 ' + (msg.fromPetName || msg.from) + 'が ボトルメールを とどけてきたよ！'
+              : '📬 ' + (msg.fromPetName || msg.from) + 'が メールを とどけてきたよ！');
+            if (typeof SFX !== 'undefined') SFX.play('mail');
             console.log('[PostPet] visitorPetArrive呼び出し:', typeof visitorPetArrive);
             if (typeof visitorPetArrive === 'function') {
               visitorPetArrive(msg.fromPetColor, msg.fromPetName, () => {
                 console.log('[PostPet] 訪問演出完了');
                 if (typeof PET !== 'undefined') {
                   PET.reaction = '📨';
-                  PET.reactionTimer = 50;
+                  PET.reactionTimer = 1.7;
                 }
-              });
+              }, msg.fromPetAnimal);
             }
           }
         }
@@ -183,6 +249,15 @@ async function sendMail() {
     await sendMailToAll(body);
     toEl.selectedIndex = 0;
     bodyEl.value = '';
+    return;
+  }
+
+  // 「だれかに（ボトルメール）」の場合。送れなかったとき（つないでいる人がいない）は、書いた文を消さない
+  if (recipientId === '__bottle__') {
+    if (sendBottleMail(body)) {
+      toEl.selectedIndex = 0;
+      bodyEl.value = '';
+    }
     return;
   }
 
@@ -239,7 +314,7 @@ async function sendMail() {
 
 // 今のクラスルームで表示する受信メールだけを返す。
 // 自分のペットからのメール(fromPet)は常に表示。
-// あいことば未設定(myRoom空)のときは全部表示（＝みんな見える仕様）。
+// コードのないURLで開いたとき(myRoom空)は、自分の受信箱を全部表示する。
 // room未設定の過去メールは、別のクラスルームにいるときは隠す。
 function visibleInbox() {
   return MAIL_STORE.inbox.filter((m) => {
@@ -278,12 +353,13 @@ function renderMailList() {
 
   list.innerHTML = items.map((m, i) => {
     const ownerPrefix = m.fromOwnerName ? m.fromOwnerName + 'さんの' : '';
+    // ボトルメールは、びんの絵で見分ける
     const displayFrom = m.fromPet ? ('🧸 ' + (m.fromPetName || m.from))
-      : ('💌 ' + ownerPrefix + (m.fromPetName || m.from));
+      : ((m.bottle ? '🍾 ' : '💌 ') + ownerPrefix + (m.fromPetName || m.from));
     const displayTo = m.toPetName || m.to;
     const dateStr = m.date ? new Date(m.date).toLocaleString('ja-JP') : '';
     const label = currentTab === 'sent'
-      ? displayTo + 'さんへ'
+      ? (m.bottle ? '🍾 だれかへ（ボトルメール）' : displayTo + 'さんへ')
       : displayFrom + 'から';
 
     return `
@@ -310,7 +386,7 @@ async function openMail(tab, index) {
     } catch (e) { /* ignore */ }
   }
 
-  const fromLabel = mail.fromPet ? '🧸' : '💌';
+  const fromLabel = mail.fromPet ? '🧸' : (mail.bottle ? '🍾' : '💌');
   const fromName = mail.fromPetName || mail.from;
   const dateStr = mail.date ? new Date(mail.date).toLocaleString('ja-JP') : '';
 
@@ -322,7 +398,7 @@ async function openMail(tab, index) {
     <p style="font-size:14px;color:#a0855a;margin-bottom:10px">${esc(dateStr)}</p>
     <p style="white-space:pre-wrap;font-size:16px">${esc(mail.body)}</p>
   `;
-  document.querySelector('.diary-card h3').textContent = '📮 メール';
+  document.querySelector('.diary-card h3').textContent = mail.bottle ? '🍾 ボトルメール' : '📮 メール';
   document.getElementById('diaryOverlay').classList.add('show');
   renderMailList();
 }
@@ -352,13 +428,15 @@ function renderMyId() {
   compose.insertBefore(div, compose.firstChild);
 }
 
-// ユーザーリストを取得してプルダウンに表示（同じクラスルームのみ）
+// ユーザーリストを取得してプルダウンに表示（同じコードのURLを開いた人だけ）
 function loadUserList() {
-  // クラスルームが設定されている場合はフィルタリング
-  let query = db.collection('users');
-  if (myRoom) {
-    query = query.where('room', '==', myRoom);
+  // コードのないURLで開いたとき（ひとり）は、だれの一覧も読まない。
+  // 以前はここで登録者全員を読んでいたので、あいことばが空の人にだけ全員が見えていた
+  if (!myRoom) {
+    updateRoomInfo(0);
+    return;
   }
+  const query = db.collection('users').where('room', '==', myRoom);
 
   query.onSnapshot((snapshot) => {
     const select = document.getElementById('mailTo');
@@ -372,14 +450,31 @@ function loadUserList() {
     allOpt.textContent = '📢 みんなに おくる';
     allOpt.style.fontSize = '18px';
     select.appendChild(allOpt);
+    // 「だれかに」: あて先を決めずに送る。いま つないでいる人のうち、だれか1人に届く
+    const bottleOpt = document.createElement('option');
+    bottleOpt.value = '__bottle__';
+    bottleOpt.textContent = '🍾 だれかに（ボトルメール）';
+    bottleOpt.style.fontSize = '18px';
+    select.appendChild(bottleOpt);
+    const now = Date.now();
+    roomUsers = [];
     snapshot.forEach((doc) => {
       if (doc.id === myUserId) return; // 自分は除外
       const data = doc.data();
-      const animalEmoji = data.petAnimal === 'cat' ? '🐱' : data.petAnimal === 'dog' ? '🐶' : '🐻';
-      const ownerLabel = data.ownerName ? data.ownerName + 'さんの' : '';
+      const ls = data.lastSeen;
+      const lastSeenMs = ls && typeof ls.toMillis === 'function' ? ls.toMillis() : (typeof ls === 'number' ? ls : 0);
+      roomUsers.push({
+        id: doc.id, petName: data.petName || '???', ownerName: data.ownerName || '',
+        petAnimal: data.petAnimal || 'bear', petColor: data.petColor || '', lastSeenMs, leftFlag: data.online === false,
+      });
+    });
+    roomUsers.forEach((u) => {
+      u.online = isOnline(u, now);
+      const animalEmoji = u.petAnimal === 'cat' ? '🐱' : u.petAnimal === 'dog' ? '🐶' : '🐻';
+      const ownerLabel = u.ownerName ? u.ownerName + 'さんの' : '';
       const opt = document.createElement('option');
-      opt.value = doc.id;
-      opt.textContent = animalEmoji + ' ' + ownerLabel + (data.petName || '???');
+      opt.value = u.id;
+      opt.textContent = animalEmoji + ' ' + ownerLabel + u.petName + (u.online ? '（いま つないでいる）' : '');
       opt.style.fontSize = '18px';
       select.appendChild(opt);
     });
@@ -388,10 +483,120 @@ function loadUserList() {
 
     // クラスルーム情報を表示
     updateRoomInfo(snapshot.size - 1); // 自分を除いた人数
+    renderOnlineList();
   });
 }
 
-// クラスルーム情報表示
+// その人が、いま つないでいるか（最後に知らせてきた時刻が新しく、「閉じた」の印が付いていない）
+function isOnline(u, now) {
+  return !u.leftFlag && u.lastSeenMs > 0 && (now - u.lastSeenMs) < PRESENCE_ALIVE_MS;
+}
+
+// 「いま つないでいる」ことを知らせはじめる。コードのないURL（ひとり）のときは、何も書かない
+function startPresence() {
+  if (presenceStarted || !myRoom || !myUserId) return;
+  presenceStarted = true;
+  setInterval(beatPresence, PRESENCE_BEAT_MS);
+  // 画面に戻ってきたとき、前に知らせてから1分以上たっていたら、すぐ知らせる
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - lastPresenceBeat > 60 * 1000) beatPresence();
+  });
+  // 閉じるとき、「閉じた」の印を書く（届かないこともある。そのときは PRESENCE_ALIVE_MS たつと消える）
+  window.addEventListener('pagehide', () => {
+    try { db.collection('users').doc(myUserId).update({ online: false }); } catch (e) { /* ignore */ }
+  });
+  // 一覧は、だれも書きこまなくても30秒ごとに作り直す（時間が切れた人を消すため）
+  setInterval(renderOnlineList, 30 * 1000);
+}
+
+// 自分の lastSeen を書き直す。画面が見えていない間は書かない（開いたまま放ってあるタブを、つないでいる人に数えない）
+async function beatPresence() {
+  if (!myRoom || !myUserId || document.visibilityState !== 'visible') return;
+  lastPresenceBeat = Date.now();
+  try {
+    await db.collection('users').doc(myUserId).update({
+      lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
+      online: true,
+    });
+  } catch (e) { /* 通信が切れているときは、次の回にまかせる */ }
+}
+
+// いま つないでいる人の一覧を描く。名前を押すと、あて先にその人が入る
+function renderOnlineList() {
+  const el = document.getElementById('onlineList');
+  if (!el) return;
+  const now = Date.now();
+  roomUsers.forEach((u) => { u.online = isOnline(u, now); });
+  const on = roomUsers.filter((u) => u.online);
+  const countEl = document.getElementById('onlineCount');
+  if (countEl) countEl.textContent = String(on.length);
+  el.innerHTML = on.map((u) => {
+    const animalEmoji = u.petAnimal === 'cat' ? '🐱' : u.petAnimal === 'dog' ? '🐶' : '🐻';
+    const color = safeColor(u.petColor) || '#ffb347';
+    const ownerLabel = u.ownerName ? u.ownerName + 'さんの' : '';
+    return '<button type="button" class="online-chip" data-uid="' + esc(u.id) + '" onclick="pickRecipient(this.dataset.uid)"'
+      + ' style="display:inline-flex;align-items:center;gap:6px;margin:3px;padding:5px 10px;font-size:13px;font-family:inherit;cursor:pointer;'
+      + 'background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.18);border-radius:999px;color:rgba(255,255,255,0.85);">'
+      + '<span style="width:10px;height:10px;border-radius:50%;background:' + color + ';"></span>'
+      + esc(animalEmoji + ' ' + ownerLabel + u.petName) + '</button>';
+  }).join('');
+}
+
+// 一覧の名前を押したら、あて先にその人を入れる
+function pickRecipient(uid) {
+  const select = document.getElementById('mailTo');
+  if (!select) return;
+  select.value = uid;
+  const body = document.getElementById('mailBody');
+  if (body) body.focus();
+}
+
+// ボトルメール: あて先を決めずに送る。いま つないでいる人のうち、くじで選んだ1人に届く。
+// 送った人には、だれに届いたかを知らせない。届いた人には、だれからかが分かる（返事を書けるように）。
+// 送りはじめたら true、つないでいる人がいなくて送れなかったら false を返す
+function sendBottleMail(body) {
+  const now = Date.now();
+  const candidates = roomUsers.filter((u) => isOnline(u, now));
+  if (!myRoom || candidates.length === 0) {
+    showToast('いま つないでいる人が いないよ。ボトルメールは ながせないよ');
+    return false;
+  }
+  const picked = candidates[Math.floor(Math.random() * candidates.length)];
+  const mailData = {
+    from: myUserId,
+    fromPetName: myPetName,
+    fromPetColor: myPetColor,
+    fromPetAnimal: myPetAnimal,
+    fromOwnerName: myOwnerName,
+    to: picked.id,
+    toPetName: 'だれか',
+    room: myRoom,
+    subject: body.substring(0, 20) + (body.length > 20 ? '...' : ''),
+    body: body,
+    date: new Date().toISOString(),
+    read: false,
+    fromPet: false,
+    bottle: true,
+  };
+  startDelivery('だれか', async () => {
+    try {
+      await db.collection('users').doc(picked.id).collection('inbox').add(mailData);
+      // 送信済みには、届いた相手を残さない
+      MAIL_STORE.sent.push({ ...mailData, to: '__bottle__', id: 'sent_' + Date.now() });
+      if (MAIL_STORE.sent.length > 50) MAIL_STORE.sent = MAIL_STORE.sent.slice(-50);
+      localStorage.setItem('postpet_sent', JSON.stringify(MAIL_STORE.sent));
+      renderMailList();
+      showToast('🍾 ' + myPetName + 'が ボトルメールを ながしたよ！ だれかに とどくよ');
+    } catch (err) {
+      console.error('ボトルメールの送信エラー:', err);
+      showToast('⚠️ おくれなかった...');
+    }
+  });
+  return true;
+}
+
+// つながり方の表示。コードつきのURLなら「なかまの人数・配るURL・コピー」、
+// コードなしなら「まだ だれとも つながっていないよ」と、URLを作るボタンを出す
 function updateRoomInfo(memberCount) {
   let infoEl = document.getElementById('roomInfo');
   if (!infoEl) {
@@ -406,22 +611,40 @@ function updateRoomInfo(memberCount) {
       compose.insertBefore(infoEl, compose.firstChild);
     }
   }
-  if (myRoom) {
-    infoEl.innerHTML = '🏠 あいことば: <strong style="color:rgba(255,255,255,0.8)">' + esc(myRoom) + '</strong> (' + memberCount + '人)';
-  } else {
-    infoEl.innerHTML = '⚠️ あいことばが ないので、みんなが みえるよ';
+  const btnStyle = 'background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.2);border-radius:10px;'
+    + 'color:#fff;font-family:inherit;cursor:pointer;';
+  // 中身は最初の1回だけ作り、あとは人数だけ書き換える（URLの欄を選んでいる最中に作り直さないため）
+  if (!infoEl.dataset.built) {
+    infoEl.dataset.built = '1';
+    if (myRoom) {
+      infoEl.innerHTML = '<div>🔗 おなじ URLの なかま: ほかに <strong id="roomCount" style="color:rgba(255,255,255,0.8)">0</strong>人</div>'
+        // いま つないでいる人（名前を押すと、あて先に入る）
+        + '<div style="margin-top:4px;">🟢 いま つないでいる人: ほかに <strong id="onlineCount" style="color:rgba(255,255,255,0.8)">0</strong>人</div>'
+        + '<div id="onlineList" style="margin-top:2px;max-height:92px;overflow-y:auto;"></div>'
+        + '<div style="display:flex;gap:6px;margin-top:6px;">'
+        + '<input id="roomUrlBox" type="text" readonly aria-label="みんなに くばる URL" value="' + esc(roomUrl(myRoom)) + '" onfocus="this.select()"'
+        + ' style="flex:1;min-width:0;margin:0;padding:8px 10px;font-size:13px;text-align:left;">'
+        + '<button type="button" onclick="copyRoomUrl()" style="' + btnStyle + 'padding:8px 12px;font-size:14px;white-space:nowrap;">コピー</button>'
+        + '</div>';
+    } else {
+      infoEl.innerHTML = '<div>まだ だれとも つながっていないよ</div>'
+        + '<button type="button" onclick="createRoomUrl()" style="' + btnStyle + 'width:100%;margin-top:6px;padding:10px;font-size:16px;">'
+        + '🔗 みんなと つながる URLを つくる</button>';
+    }
   }
+  const countEl = document.getElementById('roomCount');
+  if (countEl) countEl.textContent = String(Math.max(0, memberCount));
 }
 
 // みんなに送る
 async function sendMailToAll(body) {
-  // 同じクラスルームのユーザーを取得
-  let query = db.collection('users');
-  if (myRoom) {
-    query = query.where('room', '==', myRoom);
+  // コードのないURLで開いたとき（ひとり）は、送る相手がいない（登録者全員には送らない）
+  if (!myRoom) {
+    showToast('おくる あいてが いないよ');
+    return;
   }
-
-  const snapshot = await query.get();
+  // 同じコードのURLを開いた人を取得
+  const snapshot = await db.collection('users').where('room', '==', myRoom).get();
   const recipients = [];
   snapshot.forEach((doc) => {
     if (doc.id !== myUserId) recipients.push(doc.id);
@@ -504,9 +727,10 @@ async function petSendsSpontaneousMail() {
   try {
     await db.collection('users').doc(myUserId).collection('inbox').add(mailData);
     showToast('📮 ' + myPetName + 'から おてがみが きたよ！');
+    if (typeof SFX !== 'undefined') SFX.play('mail');
     if (typeof PET !== 'undefined') {
       PET.reaction = '✉️';
-      PET.reactionTimer = 40;
+      PET.reactionTimer = 1.5;
     }
   } catch (e) { /* ignore */ }
 }

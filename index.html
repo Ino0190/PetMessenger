@@ -16,6 +16,22 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
 .room-area.petting #roomCanvas { cursor: grab; }
 .room-area.petting #roomCanvas:active { cursor: grabbing; }
 
+/* ペットの気持ち（頭の上に出す絵文字）。位置は room.js の updateReactionBubble が毎コマ決める */
+.pet-reaction {
+  position: absolute; left: 0; top: 0; z-index: 6; pointer-events: none;
+  font-size: 34px; line-height: 1; opacity: 0; transition: opacity 0.2s;
+  filter: drop-shadow(0 2px 3px rgba(0,0,0,0.25));
+  will-change: transform;
+}
+.pet-reaction.show { opacity: 1; }
+
+/* 音を出す・消すボタン（上の帯のすぐ下、右はし） */
+.sound-btn {
+  position: absolute; top: 68px; right: 12px; z-index: 10;
+  width: 40px; height: 40px; border-radius: 50%; border: none; padding: 0;
+  background: rgba(20,20,40,0.85); color: #fff; font-size: 18px; line-height: 1; cursor: pointer;
+}
+
 /* ペット情報バー */
 .pet-bar {
   position: absolute; top: 12px; left: 12px; right: 12px;
@@ -176,6 +192,8 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   .actions button { padding: 6px 10px; min-width: 54px; }
   .actions button .emoji { font-size: 20px; }
   .actions button .label { font-size: 12px; }
+  .pet-reaction { font-size: 28px; }
+  .sound-btn { top: 56px; width: 36px; height: 36px; font-size: 16px; }
   .pet-bar { padding: 6px 10px; gap: 8px; }
   .pet-bar .pet-name { font-size: 18px; }
   .pet-bar .pet-mood { font-size: 16px; }
@@ -226,6 +244,8 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
       </div>
     </div>
     <canvas id="roomCanvas"></canvas>
+    <div class="pet-reaction" id="petReaction" aria-hidden="true"></div>
+    <button type="button" class="sound-btn" id="soundBtn" onclick="toggleSound()" aria-label="おとを けす">🔊</button>
     <div class="actions">
       <button onclick="petAction('feed')"><span class="emoji">🍰</span><span class="label">おやつ</span></button>
       <button onclick="petAction('pet')"><span class="emoji">🤚</span><span class="label">なでる</span></button>
@@ -319,12 +339,9 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
       style="width:100%; background:rgba(255,255,255,0.08); border:2px solid rgba(255,255,255,0.15);
       border-radius:12px; color:#fff; padding:12px 16px; font-size:20px; text-align:center;
       font-family:inherit; outline:none; margin-bottom:14px;">
-    <!-- あいことば（クラスルーム） -->
-    <p style="color:rgba(255,255,255,0.5); font-size:14px; margin-bottom:6px;">あいことば（おなじ ことばの ひとと つながるよ）</p>
-    <input type="text" id="setupRoom" placeholder="tamabi"
-      style="width:100%; background:rgba(255,255,255,0.08); border:2px solid rgba(255,255,255,0.15);
-      border-radius:12px; color:#fff; padding:12px 16px; font-size:20px; text-align:center;
-      font-family:inherit; outline:none; margin-bottom:14px;">
+    <!-- つながる相手は URL の ?room=コード で決まる（あいことばの手入力はやめた）。
+         コードつきのURLで開いたときだけ、この知らせを出す -->
+    <p id="setupRoomNote" style="display:none; color:#f9a8d4; font-size:14px; margin-bottom:14px;">🔗 おなじ URLを ひらいた ひとと つながるよ</p>
     <!-- どうぶつ選択 -->
     <p style="color:rgba(255,255,255,0.5); font-size:14px; margin-bottom:6px;">どうぶつ</p>
     <div id="setupAnimals" style="display:flex; gap:10px; justify-content:center; margin-bottom:14px;">
@@ -388,6 +405,10 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   const db = firebase.firestore();
   const auth = firebase.auth();
 </script>
+<script src="sound.js"></script>
+<!-- CadKit で作ったペットの形のデータ（無くても動く。そのときは今までの形になる） -->
+<script src="pet_bear.js"></script>
+<script src="room_furniture.js"></script>
 <script src="room.js"></script>
 <script src="pet.js"></script>
 <script src="mail.js"></script>
@@ -444,6 +465,19 @@ function buildSetupPet(hexColor, animal) {
   const blk = new THREE.MeshLambertMaterial({color:0x333333});
   const noseMat = new THREE.MeshLambertMaterial({color:0xe91e63});
   function add(mesh){ setupScene.add(mesh); setupPetParts.push(mesh); return mesh; }
+
+  // CadKit で作った形があるどうぶつは、部屋と同じ形で見せる（room.js の buildPetFromModel）
+  if (typeof buildPetFromModel === 'function') {
+    const modelGroup = new THREE.Group();
+    const modelBuilt = buildPetFromModel(modelGroup, animal, c);
+    if (modelBuilt) {
+      // 部屋では腕を少し開いて立つので、ここでも同じ角度にしておく
+      modelBuilt.armL.rotation.z = -0.35;
+      modelBuilt.armR.rotation.z = 0.35;
+      add(modelGroup);
+      return;
+    }
+  }
 
   if (animal === 'cat') {
     // ネコ: 細身の体＋三角耳＋しっぽ
@@ -633,11 +667,10 @@ function confirmSetup() {
   const clip = (v, max) => String(v || '').trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, max);
   const name = clip(document.getElementById('setupName').value, 20) || 'ミハル';
   const ownerName = clip(document.getElementById('setupOwnerName').value, 20);
-  // あいことばは表記ゆれ対策で正規化（全角→半角・小文字化・空白除去）
-  const room = normRoom(clip(document.getElementById('setupRoom').value, 40));
+  // つながる相手は URL の ?room=コード で決まるので、ここでは保存しない（mail.js の roomFromUrl）
   localStorage.setItem('postpet_setup', JSON.stringify({
     name: name, color: setupColor, animal: setupAnimal,
-    ownerName: ownerName, room: room
+    ownerName: ownerName
   }));
   localStorage.removeItem('postpet_state');
   // プレビューレンダラーを破棄
@@ -660,6 +693,8 @@ function confirmSetup() {
 function showSetup() {
   const overlay = document.getElementById('setupOverlay');
   overlay.style.display = 'flex';
+  // コードつきのURLで開いた人には、つながる相手がいることを知らせる
+  document.getElementById('setupRoomNote').style.display = roomFromUrl() ? 'block' : 'none';
   // デフォルト色を選択状態に
   const firstBtn = document.querySelector('.color-btn[data-color="#ffb347"]');
   if (firstBtn) firstBtn.style.borderColor = '#fff';

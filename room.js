@@ -61,11 +61,25 @@ function initRoom() {
 
   // ペットを構築
   petGroup = new THREE.Group();
+  // 体をたおす向きを、ペットが向いている向きに合わせる（先に向きを回し、その向きに対して前後・左右へたおす）。
+  // 以前は、前へたおす動き（本を読む・ゴロン）が、向きに関係なく いつも部屋の手前へたおれていた
+  petGroup.rotation.order = 'YXZ';
   buildPet3D();
   scene.add(petGroup);
 
   // リサイズ
   window.addEventListener('resize', onResize);
+  measureReactionArea();
+
+  // 描く速さの表示（?fps=1 のときだけ作る）
+  if (/[?&]fps=1/.test(location.search)) {
+    fpsEl = document.createElement('div');
+    fpsEl.style.cssText = 'position:absolute;left:12px;bottom:110px;z-index:20;pointer-events:none;'
+      + 'background:rgba(0,0,0,0.65);color:#fff;font-size:14px;padding:4px 10px;border-radius:8px;';
+    fpsEl.textContent = '毎秒 -- コマ';
+    container.appendChild(fpsEl);
+    fpsT0 = performance.now();
+  }
 
   // クリック（レイキャスト）
   renderer.domElement.addEventListener('click', onRoomClick3D);
@@ -163,12 +177,17 @@ function buildRoom() {
   // 日めくりカレンダー（左の壁、ドアの上）
   buildCalendar(-S/2 + 0.02, 2.0, 1.8);
 
-  // 家具
+  // 家具（置き方は initRoomLayout が決める）
+  const L = initRoomLayout();
   buildShelf(-2.2, 0, -S/2 + 0.3);
   buildLamp(1.8, 0, -S/2 + 0.5);
-  buildRug(0, 0.01, 0.5);
+  buildRug(L.rug.x, 0.01, L.rug.z);
   buildPlant(S/2 - 0.6, 0, -S/2 + 0.6);
-  buildBowl(-1.5, 0, 1.5);
+  if (L.table) buildTable(L);
+  buildBowl(L.bowl.x, L.bowl.y, L.bowl.z);
+  if (L.bed) buildBed(L);
+  // ちゃぶ台があるときは、ボールの置き場所を、カーペットの外（右の奥）にする
+  if (L.table) BALL_HOME.set(1.6, 0.1, 0.3);
   // ボールは「遊ぶ」モード時のみ出現するため、家具としては置かない
 }
 
@@ -409,6 +428,8 @@ function animateDoor(open, callback) {
   const startAngle = doorPivot.rotation.y;
   const startTime = performance.now();
   const duration = 400;
+  // ドアの音: 開けはじめに「カチャ」、閉まりきったときに「パタン」
+  if (open && typeof SFX !== 'undefined') SFX.play('doorOpen');
 
   function tick(now) {
     const t = Math.min((now - startTime) / duration, 1);
@@ -418,13 +439,215 @@ function animateDoor(open, callback) {
       requestAnimationFrame(tick);
     } else {
       doorPivot.rotation.y = targetAngle;
+      if (!open && typeof SFX !== 'undefined') SFX.play('doorClose');
       if (callback) callback();
     }
   }
   requestAnimationFrame(tick);
 }
 
+// ===== 家具の形（room_furniture.js のデータ。CadKit で作った形）と、部屋の置き方 =====
+// アドレスに ?furniture=old を付けて開くと、データがあっても今までの家具と置き方にする（見比べ用）。
+const FURN_MODEL_OFF = /[?&]furniture=old/.test(location.search);
+const furnMatCache = {};
+function furnitureModel(item) {
+  if (FURN_MODEL_OFF) return null;
+  const M = window.ROOM_MODELS;
+  const it = M && M.items && M.items[item];
+  return (it && it.parts && it.parts.length) ? it : null;
+}
+
+// 部品1つの形を作る。法線は「折れ目の角度」で分ける（平らな面は平らに、丸い面はなめらかに見える）
+function furnitureGeometry(part) {
+  const P = b64ToTyped(part.pos, Int16Array), I = b64ToTyped(part.idx, Uint16Array);
+  const k = 0.0001; // 0.01mm 単位の整数 → 部屋の長さ（1 = 100mm）
+  const n = I.length / 3;
+  const geo = new THREE.BufferGeometry();
+  if (part.crease >= 180) {
+    // 全体が丸い形（葉・ごはん・かけ布団）は、となりの面とならして なめらかにする
+    const pos = new Float32Array(P.length);
+    for (let i = 0; i < P.length; i++) pos[i] = P[i] * k;
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(new THREE.BufferAttribute(new Uint16Array(I), 1));
+    geo.computeVertexNormals();
+    return geo;
+  }
+  const fa = new Float32Array(n * 3), fu = new Float32Array(n * 3);
+  const adj = new Array(P.length / 3);
+  for (let f = 0; f < n; f++) {
+    const a = I[f * 3] * 3, b = I[f * 3 + 1] * 3, c = I[f * 3 + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+    const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
+    fa[f * 3] = nx; fa[f * 3 + 1] = ny; fa[f * 3 + 2] = nz;
+    if (l > 1e-9) { fu[f * 3] = nx / l; fu[f * 3 + 1] = ny / l; fu[f * 3 + 2] = nz / l; }
+    for (let j = 0; j < 3; j++) { const v = I[f * 3 + j]; (adj[v] || (adj[v] = [])).push(f); }
+  }
+  // 面どうしの角度が crease 度より小さい所だけ、ならす（それより大きい所は、折れ目として残す）
+  const cosC = Math.cos(part.crease * Math.PI / 180);
+  const pos = new Float32Array(n * 9), nor = new Float32Array(n * 9);
+  for (let f = 0; f < n; f++) {
+    for (let j = 0; j < 3; j++) {
+      const v = I[f * 3 + j], o = (f * 3 + j) * 3;
+      pos[o] = P[v * 3] * k; pos[o + 1] = P[v * 3 + 1] * k; pos[o + 2] = P[v * 3 + 2] * k;
+      let sx = 0, sy = 0, sz = 0;
+      const fs = adj[v];
+      for (let q = 0; q < fs.length; q++) {
+        const g = fs[q];
+        if (g === f || fu[f * 3] * fu[g * 3] + fu[f * 3 + 1] * fu[g * 3 + 1] + fu[f * 3 + 2] * fu[g * 3 + 2] >= cosC) {
+          sx += fa[g * 3]; sy += fa[g * 3 + 1]; sz += fa[g * 3 + 2];
+        }
+      }
+      const l = Math.hypot(sx, sy, sz) || 1;
+      nor[o] = sx / l; nor[o + 1] = sy / l; nor[o + 2] = sz / l;
+    }
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return geo;
+}
+
+// 家具を1つ、データから作って部屋に置く。データが無ければ null を返す（呼ぶ側が、今までの形で作る）
+function buildFurniture(item, x, y, z) {
+  const model = furnitureModel(item);
+  if (!model) return null;
+  const g = new THREE.Group();
+  g.userData.parts = {};
+  model.parts.forEach(part => {
+    const mat = furnMatCache[part.color]
+      || (furnMatCache[part.color] = new THREE.MeshLambertMaterial({ color: parseInt(part.color.slice(1), 16) }));
+    const mesh = new THREE.Mesh(furnitureGeometry(part), mat);
+    mesh.castShadow = !!part.shadow;
+    g.add(mesh);
+    g.userData.parts[part.name] = mesh;
+  });
+  g.position.set(x, y, z);
+  roomGroup.add(g);
+  return g;
+}
+
+// 冬（12月・1月・2月）は、ちゃぶ台をこたつにする。
+// アドレスに ?season=winter か ?season=summer を付けると、日付に関係なく切り替えられる（確かめ用）。
+function isKotatsuSeason() {
+  const m = /[?&]season=(winter|summer)/.exec(location.search);
+  if (m) return m[1] === 'winter';
+  const mon = new Date().getMonth(); // 0 = 1月
+  return mon === 11 || mon <= 1;
+}
+
+// 部屋の置き方。ちゃぶ台やベッドの形のデータがあるときは、カーペットにちゃぶ台をのせて手前へ寄せた置き方にする。
+// データが無いとき（?furniture=old のときも）は、今までの置き方（カーペットは部屋のまん中、ボウルは床の上）のまま。
+let ROOM_L = null;
+let bedGroup = null;        // ベッド（かけ布団の形を切り替えるために持っておく）
+let kotatsuGroup = null;    // こたつ布団とみかん（寝転がったときの ふくらみを出すために持っておく）
+function initRoomLayout() {
+  const L = { rug: { x: 0, z: 0.5 }, table: null, kotatsu: false, seat: null, bowl: { x: -1.5, y: 0, z: 1.5 }, read: null, bed: null };
+  if (furnitureModel('chabudai')) {
+    L.rug = { x: 0.5, z: 1.4 };
+    L.kotatsu = !!furnitureModel('kotatsu') && isKotatsuSeason();
+    // keep = ペットの体の中心が、これより内側へは入らない長さ（こたつは布団のぶん広い）
+    const t = L.table = { x: 0.5, z: 1.4, r: 0.45, keep: L.kotatsu ? 0.78 : 0.70 };
+    // 画面のこちら（カメラ）から見て、ちゃぶ台の向こう側に座る。顔がこちらから見える
+    const dx = 4.9 - t.x, dz = 4.9 - t.z, dl = Math.hypot(dx, dz), ux = dx / dl, uz = dz / dl;
+    const sd = L.kotatsu ? 0.80 : 0.72, bd = L.kotatsu ? 0.17 : 0.12;
+    L.seat = { x: t.x - ux * sd, z: t.z - uz * sd };
+    L.bowl = { x: t.x - ux * bd, y: 0.30, z: t.z - uz * bd }; // ボウルは、ちゃぶ台の上で、座る側へ少し寄せる
+    // 本を読む場所: カーペットの手前側で、ちゃぶ台に沿って横になる（tx,tz = 体をのばす向き）
+    L.read = { x: t.x + ux * 1.0, z: t.z + uz * 1.0, tx: uz, tz: -ux };
+    // おとなりのペットの席: 自分の席から、ちゃぶ台のまわりを 80度 回った所（画面の左の手前）
+    const c80 = Math.cos(1.396), s80 = Math.sin(1.396);
+    const vx = -ux * c80 - uz * s80, vz = ux * s80 - uz * c80;
+    L.vSeat = { x: t.x + vx * (t.keep + 0.02), z: t.z + vz * (t.keep + 0.02) };
+    if (L.kotatsu) {
+      // こたつで寝転がる場所: こたつの右の奥（画面の右）。こたつの方を向いて立ち、足を入れて後ろへたおれる
+      const wx = Math.SQRT1_2, wz = -Math.SQRT1_2;
+      L.kLie = {
+        ex: t.x + wx * 0.80, ez: t.z + wz * 0.80,   // 立って着く所（こたつ布団のふち）
+        fx: t.x + wx * 0.40, fz: t.z + wz * 0.40,   // 寝転がったときの足もと（こたつの中）
+        yaw: Math.atan2(-wx, -wz),                   // こたつの方を向く
+        coverYaw: Math.atan2(-wz, wx),               // 布団のふくらみを、寝転がる向きへ回す角度
+      };
+    }
+  }
+  if (furnitureModel('bed')) {
+    const bx = -0.2, bz = -2.5; // ベッドの中心（窓の下。スマホの縦画面でも右の端が切れないよう、少し左）
+    L.bed = { x: bx, z: bz,
+      box: { x0: bx - 1.0, x1: bx + 1.0, z1: bz + 0.70 },   // ペットが歩いて入らない範囲（ベッド＋体の半分）
+      side: { x: bx, z: bz + 0.78 },                         // ベッドの横（ここから跳んで入る）
+      lie: { x: bx + 0.445, z: bz, y: 0.58 } };              // 横になったときの、足もとの位置と体の高さ
+  }
+  ROOM_L = L;
+  return L;
+}
+
+// ちゃぶ台（冬はこたつ布団とみかんを足す）
+function buildTable(L) {
+  buildFurniture('chabudai', L.table.x, 0, L.table.z);
+  if (L.kotatsu) {
+    kotatsuGroup = buildFurniture('kotatsu', L.table.x, 0, L.table.z);
+    // 寝転がったときの 布団のふくらみ。ふだんは隠しておく
+    const cover = kotatsuGroup && kotatsuGroup.userData.parts.kotatsu_cover;
+    if (cover) { cover.rotation.y = L.kLie.coverYaw; cover.visible = false; }
+  }
+}
+
+// ベッド（ふだんは たたんだ形のかけ布団。眠るときだけ、体にかけた形に替える）
+function buildBed(L) {
+  bedGroup = buildFurniture('bed', L.bed.x, 0, L.bed.z);
+  updateBedBlanket();
+}
+
+// ペットが家具の中へ入らないようにする（p = {x, z} を、家具の外へ出す。動かしたら true）
+function avoidTable(p, keep) {
+  const t = ROOM_L && ROOM_L.table;
+  if (!t) return false;
+  const dx = p.x - t.x, dz = p.z - t.z, d = Math.hypot(dx, dz);
+  if (d >= keep - 1e-6) return false;
+  if (d < 1e-4) { p.x = t.x + keep; return true; }
+  p.x = t.x + dx / d * keep;
+  p.z = t.z + dz / d * keep;
+  return true;
+}
+function avoidBed(p, slide) {
+  const B = ROOM_L && ROOM_L.bed && ROOM_L.bed.box;
+  if (!B || p.x <= B.x0 + 1e-6 || p.x >= B.x1 - 1e-6 || p.z >= B.z1 - 1e-6) return false;
+  const dF = B.z1 - p.z, dL = p.x - B.x0, dR = B.x1 - p.x;
+  if (dF <= dL && dF <= dR) {
+    p.z = B.z1; // 手前の辺へ
+  } else {
+    // 横の辺に当たったら、手前の角へ向かって進む（横の辺で止まってしまわないように）
+    p.x = dL < dR ? B.x0 : B.x1;
+    p.z = Math.min(B.z1, p.z + (slide || 0));
+  }
+  return true;
+}
+
+// カーペットの上にいるか
+function petOnRug() {
+  if (!petGroup || !ROOM_L) return false;
+  const dx = petGroup.position.x - ROOM_L.rug.x, dz = petGroup.position.z - ROOM_L.rug.z;
+  if (ROOM_L.table) return Math.hypot(dx, dz) < 1.05;
+  return Math.abs(dx) < 0.8 && Math.abs(dz) < 0.8;
+}
+// カーペットの上で座る・寝転がるときの向き。ちゃぶ台があるときだけ決める
+// （座るときは ちゃぶ台の方を向く。寝転がるときは ちゃぶ台に沿って横になり、顔が画面のこちらへ向く側を選ぶ）
+function petFaceOnRug(kind) {
+  const t = ROOM_L && ROOM_L.table;
+  if (!t || !petGroup) return;
+  const ox = petGroup.position.x - t.x, oz = petGroup.position.z - t.z, d = Math.hypot(ox, oz) || 1;
+  const ux = ox / d, uz = oz / d; // ちゃぶ台から外へ向かう向き
+  if (kind === 'sitting') {
+    petYawTarget = Math.atan2(-ux, -uz);
+  } else {
+    // 寝転がると、頭は「体の左」の方へたおれる。顔の向き（体の正面）は、外向きか内向きのどちらか
+    const toCamX = camera.position.x - petGroup.position.x, toCamZ = camera.position.z - petGroup.position.z;
+    const faceOut = ux * toCamX + uz * toCamZ >= 0;
+    petYawTarget = faceOut ? Math.atan2(ux, uz) : Math.atan2(-ux, -uz);
+  }
+}
+
 function buildShelf(x, y, z) {
+  if (buildFurniture('shelf', x, y, z)) return; // CadKit で作った形があれば、それを置く
   const wood = new THREE.MeshLambertMaterial({ color: 0x8b6f47 });
   const woodDark = new THREE.MeshLambertMaterial({ color: 0x6b5535 });
   const W = 0.9, H = 1.8, D = 0.3;
@@ -465,21 +688,24 @@ function buildShelf(x, y, z) {
 }
 
 function buildLamp(x, y, z) {
-  // 支柱
-  const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.03, 0.03, 1.2, 8),
-    new THREE.MeshLambertMaterial({ color: 0x666666 })
-  );
-  pole.position.set(x, 0.6, z);
-  pole.castShadow = true;
-  roomGroup.add(pole);
-  // シェード
-  const shade = new THREE.Mesh(
-    new THREE.ConeGeometry(0.3, 0.25, 8, 1, true),
-    new THREE.MeshLambertMaterial({ color: 0xf5deb3, side: THREE.DoubleSide })
-  );
-  shade.position.set(x, 1.3, z);
-  roomGroup.add(shade);
+  // CadKit で作った形があれば、それを置く。無ければ今までの形
+  if (!buildFurniture('lamp', x, y, z)) {
+    // 支柱
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03, 0.03, 1.2, 8),
+      new THREE.MeshLambertMaterial({ color: 0x666666 })
+    );
+    pole.position.set(x, 0.6, z);
+    pole.castShadow = true;
+    roomGroup.add(pole);
+    // シェード
+    const shade = new THREE.Mesh(
+      new THREE.ConeGeometry(0.3, 0.25, 8, 1, true),
+      new THREE.MeshLambertMaterial({ color: 0xf5deb3, side: THREE.DoubleSide })
+    );
+    shade.position.set(x, 1.3, z);
+    roomGroup.add(shade);
+  }
   // 光源
   const light = new THREE.PointLight(0xfff5c0, 0.5, 4);
   light.position.set(x, 1.2, z);
@@ -505,6 +731,7 @@ function buildRug(x, y, z) {
 }
 
 function buildPlant(x, y, z) {
+  if (buildFurniture('plant', x, y, z)) return; // CadKit で作った形があれば、それを置く
   // 鉢
   const pot = new THREE.Mesh(
     new THREE.CylinderGeometry(0.15, 0.2, 0.3, 8),
@@ -529,6 +756,7 @@ function buildPlant(x, y, z) {
 }
 
 function buildBowl(x, y, z) {
+  if (buildFurniture('bowl', x, y, z)) return; // CadKit で作った形があれば、それを置く（ちゃぶ台の上なら y が高さ）
   const bowl = new THREE.Mesh(
     new THREE.CylinderGeometry(0.18, 0.12, 0.08, 16),
     new THREE.MeshLambertMaterial({ color: 0xe8a0b0 })
@@ -558,6 +786,75 @@ function buildBall(x, y, z) {
 // ペット3Dモデル（ローポリのクマ「ミハル」）
 let petEyeL = null, petEyeR = null;
 let petWhiteL = null, petWhiteR = null;
+// ===== CadKit で作った形のペット =====
+// pet_bear.js などのデータ（window.PET_MODELS.<どうぶつ>）から組み立てる。
+// データが無いどうぶつ・読み込めなかったときは、下の buildPet3D が今までどおり球と円すいで組み立てる。
+// アドレスに ?model=old を付けて開くと、データがあっても今までの形で組み立てる（見比べ用）。
+const PET_MODEL_OFF = /[?&]model=old/.test(location.search);
+const petModelGeoCache = {}; // 形（頂点と面）は、どうぶつごとに1回だけ作って使い回す（自分のペット・訪問ペット・最初の画面）
+
+function b64ToTyped(b64, Type) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Type(bytes.buffer);
+}
+
+function petModelGeometries(animal) {
+  if (petModelGeoCache[animal]) return petModelGeoCache[animal];
+  const model = window.PET_MODELS && window.PET_MODELS[animal];
+  if (!model) return null;
+  const s = model.unitMm / 100; // データの整数（0.01mm単位）→ アプリの長さ（1 = 100mm）
+  petModelGeoCache[animal] = model.parts.map((p) => {
+    const q = b64ToTyped(p.pos, Int16Array);
+    const pos = new Float32Array(q.length);
+    for (let i = 0; i < q.length; i++) pos[i] = q[i] * s;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(new THREE.BufferAttribute(b64ToTyped(p.idx, Uint16Array), 1));
+    geo.computeVertexNormals();
+    return geo;
+  });
+  return petModelGeoCache[animal];
+}
+
+// animal の形のデータがあれば、parent の中にペットを組み立てて、関節と目を返す（無ければ null）。
+// 関節（頭・両うで・両足）は、今までの形と同じ名前で返すので、動きのコードはそのまま使える
+function buildPetFromModel(parent, animal, colorNum) {
+  if (PET_MODEL_OFF) return null;
+  const model = window.PET_MODELS && window.PET_MODELS[animal];
+  const geos = petModelGeometries(animal);
+  if (!model || !geos) return null;
+  const mats = {
+    main: new THREE.MeshLambertMaterial({ color: colorNum }),
+    white: new THREE.MeshLambertMaterial({ color: 0xffffff }),
+    earIn: new THREE.MeshLambertMaterial({ color: 0xffe0e6 }),
+    eye: new THREE.MeshLambertMaterial({ color: 0x333333 }),
+    nose: new THREE.MeshLambertMaterial({ color: 0xe91e63 }),
+  };
+  const joints = { body: parent };
+  ['head', 'armL', 'armR', 'legL', 'legR'].forEach((k) => {
+    const g = new THREE.Group();
+    const pv = model.pivots[k];
+    g.position.set(pv[0] / 100, pv[1] / 100, pv[2] / 100);
+    parent.add(g);
+    joints[k] = g;
+  });
+  const out = { head: joints.head, armL: joints.armL, armR: joints.armR, legL: joints.legL, legR: joints.legR, tris: model.tris };
+  model.parts.forEach((p, i) => {
+    const mesh = new THREE.Mesh(geos[i], mats[p.role] || mats.white);
+    mesh.castShadow = p.role === 'main';
+    if (p.center) {
+      // 目と白目: まばたきで縦に縮めるので、目の中心に置く
+      mesh.position.set(p.center[0] / 100, p.center[1] / 100, p.center[2] / 100);
+      mesh.userData.baseY = 1;
+      out[p.eye] = mesh;
+    }
+    joints[p.joint].add(mesh);
+  });
+  return out;
+}
+
 function buildPet3D() {
   // セットアップから色と動物種類を読み取り
   let petColor = 0xffb347;
@@ -567,6 +864,19 @@ function buildPet3D() {
     const cfg = JSON.parse(setup);
     if (cfg.color) petColor = parseInt(cfg.color.replace('#', ''), 16);
     if (cfg.animal) petAnimal = cfg.animal;
+  }
+  // CadKit で作った形があるどうぶつは、その形で組み立てる
+  const built = buildPetFromModel(petGroup, petAnimal, petColor);
+  if (built) {
+    petGroup.userData.head = built.head;
+    petGroup.userData.armL = built.armL;
+    petGroup.userData.armR = built.armR;
+    petGroup.userData.legL = built.legL;
+    petGroup.userData.legR = built.legR;
+    petEyeL = built.eyeL; petEyeR = built.eyeR;
+    petWhiteL = built.whiteL; petWhiteR = built.whiteR;
+    petGroup.position.set(0, 0, 0.5);
+    return;
   }
   // メインカラーから暗い色と明るい色を自動生成
   const r = (petColor >> 16) & 0xff, g = (petColor >> 8) & 0xff, b = petColor & 0xff;
@@ -763,138 +1073,420 @@ function buildPet3D() {
 
 
 // アニメーションループ
-function animate() {
+let fpsEl = null;            // 描く速さの表示（?fps=1 のときだけ）
+let fpsFrames = 0;
+let fpsT0 = 0;
+let petWasMoving = false;    // 前のコマで歩いていたか（「着いた瞬間」を知るため）
+let petStepSide = false;     // 足音用: 脚の振りが今どちら側か
+let petPrevState = 'idle';   // 音用: 前のコマのしぐさ
+
+// ===== ペットの動きの土台 =====
+// 姿勢は、しぐさごとに「めあての姿勢」を決めて、今の姿勢をそこへ少しずつ近づける（切り替えがパッと変わらないように）。
+// 歩く・はねる・手をふるなどの細かいゆれは、その上に足す。ジャンプやゴロンなど一時的な動きは petAdd に足す。
+const POSE_NEUTRAL = { y: 0, rx: 0, rz: 0, aLx: 0, aLz: -0.35, aRx: 0, aRz: 0.35, lLx: 0, lLz: 0, lRx: 0, lRz: 0, hx: 0, hz: 0 };
+const petPose = Object.assign({}, POSE_NEUTRAL); // 今の姿勢（ゆれを足す前の値）
+const petAdd = { y: 0, rx: 0, rz: 0 };           // 一時的な動きが足す分（高さ・前後の傾き・左右の傾き）
+let petArmHold = null;       // 右うでを上げたままにする角度（ボールを持ち上げている間）
+let petSpeed = 0;            // 今の歩く速さ（1秒に進む長さ）
+let petWalkAmt = 0;          // 歩いている度合い（0=止まっている 〜 1=ふつうに歩いている）。手足の振りの大きさに使う
+let petHopAmt = 0;           // 跳ねている度合い（0〜1）。跳ねる高さの大きさに使う
+let petStepPhase = 0;        // 歩みの進み具合（進んだ長さで進める。だから速さと歩幅が合う）
+let petYawTarget = null;     // 向きたい方向
+let petBedSleep = false;     // ベッドで眠っている（ベッドへ入る途中・出る途中も含む）
+let petBedT = 0;             // 0 = ベッドの横に立っている 〜 1 = ベッドの中で横になっている
+let petBedLift = 0;          // ベッドの上へ持ち上げている高さ
+let petKotatsuLie = false;   // こたつに足を入れて寝転がっている（入る途中・出る途中も含む）
+let petKotatsuT = 0;         // 0 = こたつ布団のふちに立っている 〜 1 = 足を入れて寝転がっている
+let petReadPose = 'prone';   // 本を読む姿勢: prone = うつ伏せ / supine = あおむけ
+let petReadAmt = 0;          // 本を読んでいる度合い（0〜1）。足の動きの大きさに使う
+let petScriptedUntil = 0;    // この時刻までは、ドアの出入りなど別の処理がペットを運んでいる（自分では歩かない）
+let petLastX = null;
+let petLastZ = 0;
+let animLastTs = null;
+const WALK_SPEED = 1.8;      // ふつうに歩く速さ（1秒に進む長さ。ペットの背の高さが約1）
+const ERRAND_SPEED = 2.4;    // メールを届けにドアへ向かうときの速さ（小走り）
+const RUN_SPEED = 3.0;       // ボールを追いかけるときの速さ
+const STRIDE = 0.9;          // 左右1歩ずつ（2歩）で進む長さ
+const BOB_SPEED = 6;         // ゆれの速さ（毎秒60コマの画面での、これまでの速さと同じ）
+
+function angDiff(a, b) { return Math.atan2(Math.sin(a - b), Math.cos(a - b)); } // 角度の差を、近い側で測る
+function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+function petMarkScripted(sec) { petScriptedUntil = performance.now() + sec * 1000; }
+
+function animate(ts) {
   requestAnimationFrame(animate);
+  // 前のコマからの経過秒（画面のコマ数がちがう端末でも、同じ速さで動くように、時間で計算する）
+  const nowTs = typeof ts === 'number' ? ts : performance.now();
+  const dt = animLastTs == null ? 1 / 60 : Math.min(0.05, Math.max(0.001, (nowTs - animLastTs) / 1000));
+  animLastTs = nowTs;
 
   // ペットの移動（3D空間内）
   if (petGroup && typeof PET !== 'undefined') {
+    const u = petGroup.userData;
+    PET.bobPhase += BOB_SPEED * dt;
+    // 行き先が家具の中なら、家具の手前に直す（ちゃぶ台・こたつ・ベッドの中へは、歩いて入らない）
+    if (ROOM_L && (ROOM_L.table || ROOM_L.bed) && petBedT === 0 && petKotatsuT === 0) {
+      const tp = { x: (PET.targetX - 0.5) * 5, z: (PET.targetY - 0.5) * 5 };
+      const c1 = avoidTable(tp, ROOM_L.table ? ROOM_L.table.keep : 0);
+      const c2 = avoidBed(tp, 0);
+      if (c1 || c2) { PET.targetX = tp.x / 5 + 0.5; PET.targetY = tp.z / 5 + 0.5; }
+    }
     // PET.x/y (0-1) → 3D座標 (-2.5 ~ 2.5)
     const tx = (PET.targetX - 0.5) * 5;
     const tz = (PET.targetY - 0.5) * 5;
     const dx = tx - petGroup.position.x;
     const dz = tz - petGroup.position.z;
+    const dist = Math.hypot(dx, dz);
 
-    // ポーズ中は移動しない
+    // 前のコマのあとで、ほかの処理（ドアの出入りなど）に運ばれた長さ
+    if (petLastX === null) { petLastX = petGroup.position.x; petLastZ = petGroup.position.z; }
+    const mvx = petGroup.position.x - petLastX;
+    const mvz = petGroup.position.z - petLastZ;
+    let moved = Math.hypot(mvx, mvz);
+    if (moved > 0.4) moved = 0; // 瞬間移動（おふろ・ドアの外へ置き直す）は、歩いた分に数えない
+    const scripted = performance.now() < petScriptedUntil;
+
+    // ポーズ中は移動しない（眠っている間・おふろの間も、その場にいる）
     const posing = PET.state === 'lyingOnRug' || PET.state === 'sitting' || PET.state === 'hopping' || PET.state === 'stretch'
-      || PET.state === 'reading' || PET.state === 'watering';
+      || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'sleep' || PET.state === 'bath';
+    const moving = !posing && !scripted && dist > 0.05;
+    const petting = typeof pettingMode !== 'undefined' && pettingMode;
+    const ballWatch = playMode && throwBall && !playBallFlying;
 
-    if (!posing && (Math.abs(dx) > 0.05 || Math.abs(dz) > 0.05)) {
-      petGroup.position.x += dx * 0.04;
-      petGroup.position.z += dz * 0.04;
-      // 進行方向を向く
-      const angle = Math.atan2(dx, dz);
-      petGroup.rotation.y += (angle - petGroup.rotation.y) * 0.1;
-      PET.x += (PET.targetX - PET.x) * 0.04;
-      PET.y += (PET.targetY - PET.y) * 0.04;
-      // 歩行時の手足振り
-      if (petGroup.userData.armL) {
-        const swing = Math.sin(PET.bobPhase * 1.5) * 0.3;
-        petGroup.userData.armL.rotation.x = swing;
-        petGroup.userData.armR.rotation.x = -swing;
-        petGroup.userData.legL.rotation.x = -swing * 0.5;
-        petGroup.userData.legR.rotation.x = swing * 0.5;
-      }
+    let ownStep = 0; // このコマで、自分で歩いた長さ
+    if (moving) {
+      // 進む向きへ向き直り、向きが合ってから歩き出す（背中を向けたまま滑らないように）
+      const dir = Math.atan2(dx, dz);
+      petYawTarget = dir;
+      const facing = clamp01((Math.cos(angDiff(dir, petGroup.rotation.y)) - 0.3) / 0.6);
+      // 寝ている・座っている姿勢から歩くときは、起き上がってから歩き出す
+      const upright = clamp01(1 - (Math.abs(petPose.rx) + Math.abs(petPose.rz) + Math.abs(petPose.lLx) * 0.5) / 0.5);
+      // 近づいたら ゆるめて、ぴたっと止まる。速さは少しずつ上がり、少しずつ下がる
+      const vMax = (PET.state === 'play' || playChaseInterval) ? RUN_SPEED : (PET.delivering ? ERRAND_SPEED : WALK_SPEED);
+      const vWant = Math.min(vMax, dist * 3.2 + 0.2) * facing * upright;
+      petSpeed += Math.max(-9 * dt, Math.min(6 * dt, vWant - petSpeed));
+      ownStep = Math.min(dist, petSpeed * dt);
+      petGroup.position.x += (dx / dist) * ownStep;
+      petGroup.position.z += (dz / dist) * ownStep;
     } else {
-      // なでなでモード中はバンザイ＋ジタバタ
-      if (petGroup.userData.armL && typeof pettingMode !== 'undefined' && pettingMode) {
-        const slow = Math.sin(PET.bobPhase * 2) * 0.15;
-        // 腕をバンザイ（上に大きく振り上げ）＋ゆっくり揺れ
-        petGroup.userData.armL.rotation.x = -1.5 + slow;
-        petGroup.userData.armR.rotation.x = -1.5 - slow;
-        petGroup.userData.armL.rotation.z = -0.4 + Math.sin(PET.bobPhase * 1.5) * 0.1;
-        petGroup.userData.armR.rotation.z = 0.4 - Math.sin(PET.bobPhase * 1.5) * 0.1;
-        // 足はゆっくりバタバタ
-        petGroup.userData.legL.rotation.x = Math.sin(PET.bobPhase * 2.5) * 0.15;
-        petGroup.userData.legR.rotation.x = -Math.sin(PET.bobPhase * 2.5) * 0.15;
-      } else if (petGroup.userData.armL && !posing) {
-        // 停止時は手足をデフォルトに戻す（ポーズ中はスキップ）
-        petGroup.userData.armL.rotation.x *= 0.9;
-        petGroup.userData.armR.rotation.x *= 0.9;
-        petGroup.userData.armL.rotation.z += (-0.35 - petGroup.userData.armL.rotation.z) * 0.1;
-        petGroup.userData.armR.rotation.z += (0.35 - petGroup.userData.armR.rotation.z) * 0.1;
-        petGroup.userData.legL.rotation.x *= 0.9;
-        petGroup.userData.legR.rotation.x *= 0.9;
-        // ラグに到着したら座る or 寝る
-        if (PET.state === 'idle' || PET.state === 'wander') {
-          const onRug = Math.abs(petGroup.position.x - 0) < 0.8 && Math.abs(petGroup.position.z - 0.5) < 0.8;
-          if (onRug && !playMode && Math.abs(dx) < 0.1 && Math.abs(dz) < 0.1) {
+      petSpeed = 0;
+      // ドアの出入りで運ばれている間は、運ばれていく向きを向く
+      if (scripted && moved > 0.002) petYawTarget = Math.atan2(mvx, mvz);
+    }
+
+    // ── ベッドで眠る: 「ベッドの横に立つ」⇄「ベッドの中で あおむけ」を、小さく跳んで移る ──
+    if (ROOM_L && ROOM_L.bed) {
+      const B = ROOM_L.bed;
+      const inBed = petBedSleep && PET.state === 'sleep';
+      if (petBedSleep && !inBed && ((PET.state !== 'idle' && PET.state !== 'wander') || PET.delivering)) {
+        // 眠っている間に、ほかの動き（おふろ・配達など）が始まった。場所はその動きにまかせて、ここで切り上げる
+        petBedSleep = false;
+        petBedT = 0;
+      }
+      if (inBed) petBedT = Math.min(1, petBedT + dt / 0.7);
+      else if (petBedT > 0) petBedT = Math.max(0, petBedT - dt / 0.6);
+      if (petBedT > 0) {
+        const e = petBedT * petBedT * (3 - 2 * petBedT);
+        petGroup.position.x = B.side.x + (B.lie.x - B.side.x) * e;
+        petGroup.position.z = B.side.z + (B.lie.z - B.side.z) * e;
+        petBedLift = B.lie.y * e + Math.sin(Math.PI * petBedT) * 0.3;
+        petMarkScripted(0.1); // 出入りの間は、自分では歩かない
+      } else {
+        petBedLift = 0;
+        if (!inBed) petBedSleep = false;
+      }
+      updateBedBlanket();
+    }
+    // ── こたつで寝転がる: 「こたつ布団のふちに立つ」⇄「足を入れて あおむけ」を、すべるように移る ──
+    if (ROOM_L && ROOM_L.kLie) {
+      const K = ROOM_L.kLie;
+      const inK = petKotatsuLie && PET.state === 'lyingOnRug';
+      if (petKotatsuLie && !inK && ((PET.state !== 'idle' && PET.state !== 'wander') || PET.delivering)) {
+        // 寝転がっている間に、ほかの動き（おふろ・配達など）が始まった。場所はその動きにまかせて、ここで切り上げる
+        petKotatsuLie = false;
+        petKotatsuT = 0;
+      }
+      if (inK) petKotatsuT = Math.min(1, petKotatsuT + dt / 0.8);
+      else if (petKotatsuT > 0) petKotatsuT = Math.max(0, petKotatsuT - dt / 0.6);
+      if (petKotatsuT > 0) {
+        const e = petKotatsuT * petKotatsuT * (3 - 2 * petKotatsuT);
+        petGroup.position.x = K.ex + (K.fx - K.ex) * e;
+        petGroup.position.z = K.ez + (K.fz - K.ez) * e;
+        petMarkScripted(0.1); // 出入りの間は、自分では歩かない
+      } else if (!inK) {
+        petKotatsuLie = false;
+      }
+      updateKotatsuCover();
+    }
+    // 家具の中に入ってしまったら、外へ出す（ちゃぶ台は、まわりを回りこむ）
+    if (ROOM_L && petBedT === 0 && petKotatsuT === 0 && PET.state !== 'bath' && petGroup.visible) {
+      const pp = petGroup.position;
+      const t = ROOM_L.table;
+      if (t) {
+        const ox = pp.x - t.x, oz = pp.z - t.z;
+        if (avoidTable(pp, t.keep - 0.02) && ownStep > 0) {
+          // ちゃぶ台のふちに沿って すべる。まっすぐ ちゃぶ台へ向かっていると、押し戻されるだけで進めないので、
+          // 進めなかった分だけ、行き先に近い側へ回りこむ（1コマに進む長さは、歩く速さのままにする）
+          const got = Math.hypot(pp.x - petLastX, pp.z - petLastZ);
+          if (got < ownStep) {
+            const d = Math.hypot(ox, oz) || 1;
+            let sx = -oz / d, sz = ox / d;
+            if (sx * (tx - pp.x) + sz * (tz - pp.z) < 0) { sx = -sx; sz = -sz; }
+            pp.x += sx * (ownStep - got);
+            pp.z += sz * (ownStep - got);
+            avoidTable(pp, t.keep - 0.02);
+          }
+        }
+      }
+      avoidBed(pp, ownStep);
+    }
+    petLastX = petGroup.position.x;
+    petLastZ = petGroup.position.z;
+    // 画面の外の計算に使う位置（0〜1）を、いまの場所に合わせる
+    PET.x = petGroup.position.x / 5 + 0.5;
+    PET.y = petGroup.position.z / 5 + 0.5;
+
+    // 向き直りは、近い側へ回る（以前は角度の差を近い側で測っておらず、大回りすることがあった）。
+    // ボールを見ている間は、頭の動きの所で体も回すので、ここでは回さない
+    if (petYawTarget !== null && PET.state !== 'bath' && !(ballWatch && !moving)) {
+      const turn = angDiff(petYawTarget, petGroup.rotation.y) * (1 - Math.exp(-dt * 12));
+      petGroup.rotation.y += Math.max(-8 * dt, Math.min(8 * dt, turn));
+    }
+
+    // 歩みは、進んだ長さで進める（速く歩けば足も速く動き、止まれば足も止まる）
+    const walked = moved + ownStep;
+    petStepPhase += (walked / STRIDE) * Math.PI * 2;
+    petWalkAmt += (clamp01(walked / dt / 1.2) - petWalkAmt) * (1 - Math.exp(-dt * 10));
+    const stepSin = Math.sin(petStepPhase);
+    // 足音: 左右の足が入れ替わるたびに1歩（部屋にいて見えていて、実際に進んでいるときだけ）
+    if ((stepSin >= 0) !== petStepSide) {
+      petStepSide = stepSin >= 0;
+      if (petGroup.visible && petWalkAmt > 0.15 && typeof SFX !== 'undefined') SFX.play('step');
+    }
+
+    if (!moving) {
+      if (!posing && !petting) {
+        // ラグに「着いたとき」に1回だけ、座る or 寝る。
+        // 以前は立ち止まっている間ずっと判定していたので、しぐさが終わるたびにすぐ座り直し、
+        // ラグの上から動けなくなっていた（窓を見る・のび・本・水やりなどが出なかった）
+        if (petWasMoving && (PET.state === 'idle' || PET.state === 'wander')) {
+          // ちゃぶ台をのせたカーペットは広く、歩く先のほとんどがカーペットの上になる。
+          // 着くたびに座ると座ってばかりになるので、そのときは半分より少なめにする
+          const onRug = petOnRug() && (!ROOM_L.table || Math.random() < 0.45);
+          if (onRug && !playMode && !bathGroup && !petProp && Math.abs(dx) < 0.1 && Math.abs(dz) < 0.1) {
             PET.targetX = PET.x;
             PET.targetY = PET.y;
             if (Math.random() < 0.5) {
               PET.state = 'sitting';
-              PET.stateTimer = 250;
+              PET.stateTimer = GESTURE_SEC.sitting;
               PET.reaction = '😊';
-              PET.reactionTimer = 40;
-            } else {
+              PET.reactionTimer = 1.5;
+            } else if (!startKotatsuLie()) {
+              // （冬は、上の startKotatsuLie が、こたつまで歩かせて 足を入れて寝転がらせる）
               PET.state = 'lyingOnRug';
-              PET.stateTimer = 200;
+              PET.stateTimer = GESTURE_SEC.lyingOnRug;
               PET.reaction = '😴';
-              PET.reactionTimer = 50;
+              PET.reactionTimer = 1.7;
             }
+            // ちゃぶ台があるときは、ちゃぶ台に向かって座る・ちゃぶ台に沿って寝転がる
+            if (PET.state === 'sitting' || PET.state === 'lyingOnRug') petFaceOnRug(PET.state);
           }
         }
       }
     }
 
-    // ボブ（上下揺れ）— ポーズ中は止める
-    PET.bobPhase += 0.05;
-    if (!posing) {
-      petGroup.position.y = Math.sin(PET.bobPhase) * 0.03;
+    petWasMoving = moving;
+
+    // しぐさが切り替わった瞬間の音（どこから切り替わっても、ここ1か所で鳴らす）
+    if (PET.state !== petPrevState) {
+      if (typeof SFX !== 'undefined') {
+        if (PET.state === 'sitting') SFX.play('sit');
+        else if (PET.state === 'lyingOnRug') SFX.play('lie');
+        else if (PET.state === 'sleep') SFX.play('sleep');
+      }
+      petPrevState = PET.state;
     }
 
-    // 頭の動き（首振り・傾げ・ボール追従）
-    if (petGroup.userData.head) {
-      const h = petGroup.userData.head;
-      if (playMode && throwBall && !playBallFlying) {
+    // ── しぐさごとの「めあての姿勢」(T) と、その上に足すゆれ (O) ──
+    const T = Object.assign({}, POSE_NEUTRAL);
+    const O = { y: 0, rz: 0, aLx: 0, aLz: 0, aRx: 0, aRz: 0, lLx: 0, lRx: 0, hx: 0 };
+    const bp = PET.bobPhase;
+    const st = PET.state;
+    const atWindow = st === 'lookWindow' && petGroup.position.z < -1.0;
+    if (st === 'sleep' && petBedSleep) {
+      // ベッドで眠る: あおむけで、頭をまくらの方（画面の左）へ。体には かけ布団がかかる
+      T.rx = -1.57; T.rz = 1.57; T.aLz = -0.15; T.aRz = 0.15;
+      O.hx = Math.sin(bp * 0.35) * 0.04;
+    } else if (st === 'sitting' || st === 'sleep') {
+      // 座る: 足を前に伸ばす
+      T.y = -0.05; T.lLx = -1.57; T.lRx = -1.57; T.lLz = -0.25; T.lRz = 0.25;
+      if (st === 'sleep') {
+        // 眠る: すわったまま頭を前にたらして、ゆっくり こっくりこっくりする（目は、まばたきの所で閉じる）
+        T.aLx = -0.25; T.aRx = -0.25; T.aLz = -0.2; T.aRz = 0.2;
+        T.hx = 0.38; T.hz = 0.12;
+        O.hx = Math.sin(bp * 0.35) * 0.1;
+      }
+    } else if (st === 'lyingOnRug' && petKotatsuLie) {
+      // こたつで寝転がる: 足をこたつに入れて あおむけ。両うでを頭の横へ上げて、顔だけ布団から出す
+      T.y = 0.02; T.rx = -1.25; T.hx = -0.2;
+      T.lLx = 0.3; T.lRx = 0.3;
+      T.aLx = -2.7; T.aRx = -2.7; T.aLz = -0.45; T.aRz = 0.45;
+      O.hx = Math.sin(bp * 0.3) * 0.04;
+    } else if (st === 'lyingOnRug') {
+      // ゴロン（横向きに寝転がる）
+      T.y = -0.05; T.rz = 1.2;
+    } else if (st === 'reading' && petReadPose === 'supine') {
+      // あおむけで本を読む: 両うでで本を顔の上に持ち、片足をもう片方の上に組んで、足先をぷらぷらさせる
+      T.y = 0.20; T.rx = -1.45; T.hx = 0.25;
+      T.aLx = -1.75; T.aRx = -1.75; T.aLz = 0.18; T.aRz = -0.18;
+      T.lLx = -0.3; T.lRx = -1.05; T.lRz = -0.5;
+      O.hx = Math.sin(bp * 0.3) * 0.04;
+    } else if (st === 'reading') {
+      // うつ伏せで本を読む: おなかを床につけ、両手で ほおづえをついて、目の前の床の本を見る。足は交互に ぱたぱた
+      // （以前は体が床に沈み、本が肩の横にあって、本を見ていなかった）
+      T.y = 0.10; T.rx = 1.2; T.hx = -0.4;
+      T.aLx = -2.4; T.aRx = -2.4; T.aLz = 0.25; T.aRz = -0.25;
+      T.lLx = 0.75; T.lRx = 0.75;
+      O.hx = Math.sin(bp * 0.3) * 0.05;
+    } else if (st === 'watering') {
+      // ジョウロで水やり（腕を前に出して傾けて注ぐ）
+      T.aRx = -0.9;
+      if (petProp) {
+        petProp.rotation.x = -0.5 + Math.sin(bp * 1.2) * 0.12;
+        if (petProp.userData.drops) {
+          petProp.userData.drops.forEach((d, i) => {
+            const tt = (bp * 0.35 + i * 0.33) % 1;
+            d.position.set(0, 0.02 - tt * 0.4, 0.19 + tt * 0.12);
+          });
+        }
+      }
+    } else if (st === 'stretch') {
+      // のび（バンザイ）
+      T.aLx = -1.8; T.aRx = -1.8; T.aLz = -0.3; T.aRz = 0.3;
+      O.aLx = Math.sin(bp * 2) * 0.1; O.aRx = -Math.sin(bp * 2) * 0.1;
+    } else if (st === 'hopping') {
+      // ぴょんぴょん跳ねる＋腕を広げる（跳ねる高さは、下の petHopAmt の所で足す）
+      T.aLz = -1.3; T.aRz = 1.3; T.aLx = -0.2; T.aRx = -0.2;
+    } else if (atWindow) {
+      // 窓の近くに着いたら背伸びして外を見る（つま先立ち＋両手を上げて見上げる）
+      if (!PET.windowArrived) {
+        // 窓に着いた瞬間から、外を見ている時間を数えはじめる
+        PET.windowArrived = true;
+        PET.stateTimer = GESTURE_SEC.lookWindow;
+      }
+      T.y = 0.09; T.aLx = -1.2; T.aRx = -1.2; T.aLz = -0.25; T.aRz = 0.25; T.hx = -0.35;
+      O.y = Math.abs(Math.sin(bp * 0.8)) * 0.04;
+      O.aRx = Math.sin(bp * 1.5) * 0.08;
+    } else if (petting && !moving) {
+      // なでなでモード中はバンザイ＋ジタバタ
+      const slow = Math.sin(bp * 2) * 0.15;
+      T.aLx = -1.5; T.aRx = -1.5; T.aLz = -0.4; T.aRz = 0.4;
+      O.aLx = slow; O.aRx = -slow;
+      O.aLz = Math.sin(bp * 1.5) * 0.1; O.aRz = -Math.sin(bp * 1.5) * 0.1;
+      O.lLx = Math.sin(bp * 2.5) * 0.15; O.lRx = -Math.sin(bp * 2.5) * 0.15;
+    }
+    // 本を読んでいる間の足の動き（うつ伏せ: 交互に ぱたぱた / あおむけ: 組んだ足の先を ぷらぷら）。
+    // 読みはじめと読み終わりで、少しずつ大きく・小さくする（途中から急に動いたり、急に止まったりしないように）
+    petReadAmt += ((st === 'reading' ? 1 : 0) - petReadAmt) * (1 - Math.exp(-dt * 6));
+    if (petReadAmt > 0.01) {
+      if (petReadPose === 'supine') {
+        O.lRx += Math.sin(bp * 0.8) * 0.14 * petReadAmt;
+      } else {
+        O.lLx += Math.sin(bp * 0.9) * 0.45 * petReadAmt;
+        O.lRx -= Math.sin(bp * 0.9) * 0.45 * petReadAmt;
+      }
+    }
+    // ボールを持ち上げている間は、右うでを上げたままにする
+    if (petArmHold) { T.aRx = petArmHold.x; T.aRz = petArmHold.z; }
+    // 跳ねる高さは、はじめと終わりで少しずつ大きく・小さくする（途中から急に浮いたり、急に落ちたりしないように）
+    petHopAmt += ((st === 'hopping' ? 1 : 0) - petHopAmt) * (1 - Math.exp(-dt * 10));
+    if (petHopAmt > 0.01) O.y += Math.abs(Math.sin(bp * 1.5)) * 0.25 * petHopAmt;
+
+    // 歩いている間のゆれ: 手足を振り、1歩ごとに体が少しはずんで、左右にゆれる
+    const w = petWalkAmt;
+    if (w > 0.01) {
+      O.aLx += stepSin * 0.45 * w; O.aRx -= stepSin * 0.45 * w;
+      O.lLx -= stepSin * 0.5 * w;  O.lRx += stepSin * 0.5 * w;
+      O.y += Math.abs(stepSin) * 0.04 * w;
+      O.rz += stepSin * 0.045 * w;
+    }
+    // 立っているときの上下のゆれ（歩いている間は、1歩ごとのはずみに置きかわる）
+    if (!posing && !atWindow) O.y += Math.sin(bp) * 0.03 * (1 - w);
+
+    if (st === 'bath') {
+      // おふろの間は、おふろの動きにまかせる。終わったときに続きから動けるよう、今の姿勢を写しておく
+      petPose.y = petGroup.position.y; petPose.rx = petGroup.rotation.x; petPose.rz = petGroup.rotation.z;
+      if (u.armL) {
+        petPose.aLx = u.armL.rotation.x; petPose.aLz = u.armL.rotation.z;
+        petPose.aRx = u.armR.rotation.x; petPose.aRz = u.armR.rotation.z;
+        petPose.lLx = u.legL.rotation.x; petPose.lLz = u.legL.rotation.z;
+        petPose.lRx = u.legR.rotation.x; petPose.lRz = u.legR.rotation.z;
+      }
+    } else {
+      // 今の姿勢を、めあての姿勢へ少しずつ近づける（体はゆっくりめ、手足は少し速め）
+      const kB = 1 - Math.exp(-dt * 5.5);
+      const kL = 1 - Math.exp(-dt * 9);
+      petPose.y += (T.y - petPose.y) * kB;
+      petPose.rx += (T.rx - petPose.rx) * kB;
+      petPose.rz += (T.rz - petPose.rz) * kB;
+      petPose.aLx += (T.aLx - petPose.aLx) * kL; petPose.aLz += (T.aLz - petPose.aLz) * kL;
+      petPose.aRx += (T.aRx - petPose.aRx) * kL; petPose.aRz += (T.aRz - petPose.aRz) * kL;
+      petPose.lLx += (T.lLx - petPose.lLx) * kL; petPose.lLz += (T.lLz - petPose.lLz) * kL;
+      petPose.lRx += (T.lRx - petPose.lRx) * kL; petPose.lRz += (T.lRz - petPose.lRz) * kL;
+      // 体に書く: 今の姿勢 ＋ ゆれ ＋ 一時的な動き（ジャンプ・ゴロンなど）
+      petGroup.position.y = petPose.y + O.y + petAdd.y + petBedLift;
+      petGroup.rotation.x = petPose.rx + petAdd.rx;
+      petGroup.rotation.z = petPose.rz + O.rz + petAdd.rz;
+      if (u.armL) {
+        u.armL.rotation.x = petPose.aLx + O.aLx; u.armL.rotation.z = petPose.aLz + O.aLz;
+        u.armR.rotation.x = petPose.aRx + O.aRx; u.armR.rotation.z = petPose.aRz + O.aRz;
+        u.legL.rotation.x = petPose.lLx + O.lLx; u.legL.rotation.z = petPose.lLz;
+        u.legR.rotation.x = petPose.lRx + O.lRx; u.legR.rotation.z = petPose.lRz;
+      }
+    }
+
+    // 頭の動き（首振り・傾げ・ボール追従）。どの動きも、めあての角度へ少しずつ近づける
+    // （以前は、こちらを見る動きの終わりで、首がパッと別の角度に変わっていた）
+    if (u.head) {
+      const h = u.head;
+      let hx = T.hx + O.hx;
+      let hy = 0;
+      let hz = T.hz;
+      let kH = 1 - Math.exp(-dt * 7);
+      if (ballWatch) {
         // ボールを目で追う: 体をボール方向に向け、首で微調整
         const bx = throwBall.position.x - petGroup.position.x;
         const bz = throwBall.position.z - petGroup.position.z;
         const by = throwBall.position.y - 0.75;
         const lookAngle = Math.atan2(bx, bz);
         // 体をボール方向にゆっくり回す
-        const bodyDiff = Math.atan2(Math.sin(lookAngle - petGroup.rotation.y), Math.cos(lookAngle - petGroup.rotation.y));
-        petGroup.rotation.y += bodyDiff * 0.06;
+        if (!moving) {
+          petGroup.rotation.y += angDiff(lookAngle, petGroup.rotation.y) * (1 - Math.exp(-dt * 3.7));
+          petYawTarget = petGroup.rotation.y;
+        }
         // 首は残りの差分（±30度以内）
-        const remain = Math.atan2(Math.sin(lookAngle - petGroup.rotation.y), Math.cos(lookAngle - petGroup.rotation.y));
-        const maxNeck = 0.52;
-        const neckY = Math.max(-maxNeck, Math.min(maxNeck, remain));
-        h.rotation.y += (neckY - h.rotation.y) * 0.15;
+        hy = Math.max(-0.52, Math.min(0.52, angDiff(lookAngle, petGroup.rotation.y)));
         // 上下
-        const targetX = -Math.atan2(by, Math.sqrt(bx*bx + bz*bz));
-        h.rotation.x += (targetX - h.rotation.x) * 0.15;
-        h.rotation.z = 0;
-      } else if (PET.state === 'idle' || PET.state === 'sitting') {
+        hx = -Math.atan2(by, Math.sqrt(bx * bx + bz * bz));
+        hz = 0;
+        kH = 1 - Math.exp(-dt * 10);
+      } else if (st === 'idle' || st === 'sitting') {
+        // ゆっくり横を見る＋たまに首を傾げる
+        hy = Math.sin(bp * 0.4) * 0.25;
+        hz = Math.sin(bp * 0.25) * 0.1;
         // 約14秒周期の最初の2.5秒は、こちら（カメラ＝画面のむこうの飼い主）を見る
-        const camGlance = (Date.now() % 14000) < 2500;
-        if (camGlance) {
-          const lookAngle = Math.atan2(
-            camera.position.x - petGroup.position.x,
-            camera.position.z - petGroup.position.z
-          );
-          let diff = Math.atan2(Math.sin(lookAngle - petGroup.rotation.y), Math.cos(lookAngle - petGroup.rotation.y));
+        if ((Date.now() % 14000) < 2500) {
+          const diff = angDiff(Math.atan2(camera.position.x - petGroup.position.x, camera.position.z - petGroup.position.z), petGroup.rotation.y);
           // 首の可動域を超えるとき（背中を向けている時）は無理に見ない
           if (Math.abs(diff) < 1.1) {
-            h.rotation.y += (diff - h.rotation.y) * 0.08;
-            h.rotation.z += (0.14 - h.rotation.z) * 0.08; // ちょっと首をかしげて見つめる
-            h.rotation.x *= 0.9;
-          } else {
-            h.rotation.y = Math.sin(PET.bobPhase * 0.4) * 0.25;
-            h.rotation.z = Math.sin(PET.bobPhase * 0.25) * 0.1;
-            h.rotation.x *= 0.9;
+            hy = diff;
+            hz = 0.14; // ちょっと首をかしげて見つめる
           }
-        } else {
-          // ゆっくり横を見る＋たまに首を傾げる
-          h.rotation.y = Math.sin(PET.bobPhase * 0.4) * 0.25;
-          h.rotation.z = Math.sin(PET.bobPhase * 0.25) * 0.1;
-          // 上下の傾き（ボール追従で下を向いた分）を正面に戻す
-          h.rotation.x *= 0.9;
         }
-      } else {
-        // 歩行中等は正面に戻す
-        h.rotation.y *= 0.9;
-        h.rotation.z *= 0.9;
-        h.rotation.x *= 0.9;
       }
+      h.rotation.x += (hx - h.rotation.x) * kH;
+      h.rotation.y += (hy - h.rotation.y) * kH;
+      h.rotation.z += (hz - h.rotation.z) * kH;
     }
 
     // しっぽのアニメーション
@@ -913,28 +1505,39 @@ function animate() {
 
   renderer.render(scene, camera);
 
+  // 気持ちの絵文字を、頭の上に出す（描いた直後なので、頭の位置が最新になっている）
+  updateReactionBubble();
+
+  // アドレスに ?fps=1 を付けて開いたときだけ、描く速さを左下に出す（スマホの実機で重さを確かめる用）
+  if (fpsEl) {
+    fpsFrames++;
+    if (nowTs - fpsT0 >= 1000) {
+      fpsEl.textContent = '毎秒 ' + Math.round(fpsFrames * 1000 / (nowTs - fpsT0)) + ' コマ / 三角形 ' + renderer.info.render.triangles + ' 枚';
+      fpsFrames = 0;
+      fpsT0 = nowTs;
+    }
+  }
+
   // 時計の針を更新
   updateClock();
 
-  // まばたき（3〜6秒ごとにランダム）
+  // まばたき（4秒ごと）。眠っている間は、目を閉じたままにする
   if (petEyeL && petEyeR) {
     const t = Date.now() % 4000;
-    if (t < 120) {
+    let sy = 1;
+    if (typeof PET !== 'undefined' && PET.state === 'sleep') {
+      sy = 0.15;
+    } else if (t < 120) {
       const bt = t < 60 ? t / 60 : (120 - t) / 60;
-      const sy = 1 - bt * 0.85;
-      petEyeL.scale.y = 1.1 * sy;
-      petEyeR.scale.y = 1.1 * sy;
-      if (petWhiteL && petWhiteR) {
-        petWhiteL.scale.y = 1.1 * sy;
-        petWhiteR.scale.y = 1.1 * sy;
-      }
-    } else {
-      petEyeL.scale.y = 1.1;
-      petEyeR.scale.y = 1.1;
-      if (petWhiteL && petWhiteR) {
-        petWhiteL.scale.y = 1.1;
-        petWhiteR.scale.y = 1.1;
-      }
+      sy = 1 - bt * 0.85;
+    }
+    // もとの縦の大きさ: 今までの形は 1.1、CadKit で作った形は 1（userData.baseY）
+    const eyeBase = petEyeL.userData.baseY || 1.1;
+    petEyeL.scale.y = eyeBase * sy;
+    petEyeR.scale.y = eyeBase * sy;
+    if (petWhiteL && petWhiteR) {
+      petWhiteL.scale.y = eyeBase * sy;
+      petWhiteR.scale.y = eyeBase * sy;
     }
   }
 
@@ -970,14 +1573,49 @@ function animate() {
       tx = petGroup.position.x + 0.6;
       tz = petGroup.position.z + 0.1;
     }
+    // 自分のペットが ちゃぶ台（冬は こたつ）に座っている・こたつで寝転がっている間は、おとなりも自分の席へ行って座る
+    const vTable = ROOM_L && ROOM_L.table;
+    const vKeep = vTable ? vTable.keep : 0;
+    const petAtTable = !!vTable && !(playMode && throwBall) && (petKotatsuLie
+      || (PET.state === 'sitting' && Math.hypot(petGroup.position.x - vTable.x, petGroup.position.z - vTable.z) < vKeep + 0.2));
+    if (petAtTable) { tx = ROOM_L.vSeat.x; tz = ROOM_L.vSeat.z; }
+    // おとなりも、ちゃぶ台やベッドの中へは入らない（行き先を、家具の外へ直す）
+    if (ROOM_L) {
+      const vp = { x: tx, z: tz };
+      avoidTable(vp, vKeep);
+      avoidBed(vp, 0);
+      tx = vp.x; tz = vp.z;
+    }
     const vdx = tx - visitorGroup.position.x;
     const vdz = tz - visitorGroup.position.z;
-    if (Math.abs(vdx) > 0.08 || Math.abs(vdz) > 0.08) {
+    const vWalking = Math.abs(vdx) > 0.08 || Math.abs(vdz) > 0.08;
+    // 足: 席に着いたら前へのばして座る。歩く・立つときは戻す（形に足の関節があるときだけ）
+    const vu = visitorGroup.userData;
+    const vSit = petAtTable && !vWalking;
+    if (vu.legL) {
+      const want = vSit ? -1.57 : 0;
+      vu.legL.rotation.x += (want - vu.legL.rotation.x) * 0.15;
+      vu.legR.rotation.x += (want - vu.legR.rotation.x) * 0.15;
+    }
+    if (vWalking) {
       // とことこ歩いて付いていく
       visitorGroup.position.x += vdx * 0.03;
       visitorGroup.position.z += vdz * 0.03;
+      avoidTable(visitorGroup.position, vKeep - 0.02);
       visitorGroup.position.y = Math.abs(Math.sin(PET.bobPhase * 2.5)) * 0.04;
       visitorGroup.rotation.y = Math.atan2(vdx, vdz);
+    } else if (vSit) {
+      // ちゃぶ台（こたつ）に向かって座る
+      visitorGroup.position.y += (-0.05 - visitorGroup.position.y) * 0.15;
+      const wantYaw = Math.atan2(vTable.x - visitorGroup.position.x, vTable.z - visitorGroup.position.z);
+      visitorGroup.rotation.y += angDiff(wantYaw, visitorGroup.rotation.y) * 0.15;
+    } else if (PET.state === 'hopping') {
+      // 自分のペットが跳ねているときは、少しずらして いっしょに跳ねる
+      visitorGroup.position.y = Math.abs(Math.sin(PET.bobPhase * 1.5 + 1.2)) * 0.22 * petHopAmt;
+      visitorGroup.rotation.y = Math.atan2(
+        petGroup.position.x - visitorGroup.position.x,
+        petGroup.position.z - visitorGroup.position.z
+      );
     } else if (PET.state === 'eat') {
       // 自分のペットがおやつ中なら、隣で一緒にもぐもぐ
       visitorGroup.position.y = Math.abs(Math.sin(PET.bobPhase * 3)) * 0.05;
@@ -996,68 +1634,42 @@ function animate() {
     }
   }
 
-  // 自律ポーズアニメーション
-  if (petGroup && petGroup.userData.armL && typeof PET !== 'undefined') {
-    if (PET.state === 'lookWindow') {
-      // 窓の近くに着いたら背伸びして外を見る（つま先立ち＋両手を上げて見上げる）
-      if (petGroup.position.z < -1.0) {
-        const tip = Math.abs(Math.sin(PET.bobPhase * 0.8)) * 0.04;
-        petGroup.position.y = 0.09 + tip;
-        petGroup.userData.armL.rotation.x = -1.2;
-        petGroup.userData.armR.rotation.x = -1.2 + Math.sin(PET.bobPhase * 1.5) * 0.08;
-        petGroup.userData.armL.rotation.z = -0.25;
-        petGroup.userData.armR.rotation.z = 0.25;
-        if (petGroup.userData.head) petGroup.userData.head.rotation.x = -0.35;
-      } else {
-        petGroup.userData.armR.rotation.x = -1.0 + Math.sin(PET.bobPhase * 1.5) * 0.1;
-        petGroup.userData.armR.rotation.z = -0.3;
-      }
-    } else if (PET.state === 'reading') {
-      // 腹這いで本を読む（前に倒れて頭を上げる）
-      petGroup.position.y = -0.14;
-      petGroup.rotation.x = 1.25;
-      if (petGroup.userData.head) petGroup.userData.head.rotation.x = -1.0;
-      petGroup.userData.armL.rotation.x = -0.5;
-      petGroup.userData.armR.rotation.x = -0.5;
-    } else if (PET.state === 'watering') {
-      // ジョウロで水やり（腕を前に出して傾けて注ぐ）
-      petGroup.userData.armR.rotation.x = -0.9;
-      if (petProp) {
-        petProp.rotation.x = -0.5 + Math.sin(PET.bobPhase * 1.2) * 0.12;
-        if (petProp.userData.drops) {
-          petProp.userData.drops.forEach((d, i) => {
-            const tt = (PET.bobPhase * 0.35 + i * 0.33) % 1;
-            d.position.set(0, 0.02 - tt * 0.4, 0.19 + tt * 0.12);
-          });
-        }
-      }
-    } else if (PET.state === 'lyingOnRug') {
-      // ゴロン（横向きに寝転がる）
-      petGroup.position.y = -0.05;
-      petGroup.rotation.z = 1.2;
-    } else if (PET.state === 'stretch') {
-      const st = Math.sin(PET.bobPhase * 2) * 0.1;
-      petGroup.userData.armL.rotation.x = -1.8 + st;
-      petGroup.userData.armR.rotation.x = -1.8 - st;
-      petGroup.userData.armL.rotation.z = -0.3;
-      petGroup.userData.armR.rotation.z = 0.3;
-    } else if (PET.state === 'hopping') {
-      // ゆっくり3回跳ねる＋腕を広げる
-      const hop = Math.abs(Math.sin(PET.bobPhase * 1.5)) * 0.25;
-      petGroup.position.y = hop;
-      petGroup.userData.armL.rotation.z = -1.3;
-      petGroup.userData.armR.rotation.z = 1.3;
-      petGroup.userData.armL.rotation.x = -0.2;
-      petGroup.userData.armR.rotation.x = -0.2;
-    } else if (PET.state === 'sitting') {
-      // 座る: 足を前に伸ばして、キョロキョロ
-      petGroup.position.y = -0.05;
-      petGroup.userData.legL.rotation.x = -1.57;
-      petGroup.userData.legR.rotation.x = -1.57;
-      petGroup.userData.legL.rotation.z = -0.25;
-      petGroup.userData.legR.rotation.z = 0.25;
-    }
+  // しぐさごとの姿勢は、上の「めあての姿勢」の所で決めて、描く前に体へ書いている
+  // （以前はここ＝描いた後で書いていて、ほかの動きと順番がぶつかっていた）
+}
+
+// 気持ちの絵文字（PET.reaction）を、ペットの頭の上に出す。
+// 絵文字を決める処理は前からあったが、出す処理が昔の2D版にしかなく、3D版では画面に出ていなかった
+const reactionPos = new THREE.Vector3();
+let reactionMinY = 100; // これより上には出さない（上の名前の帯に重ならないように。measureReactionArea で測る）
+function measureReactionArea() {
+  const bar = document.querySelector('.pet-bar');
+  const area = document.querySelector('.room-area');
+  if (!bar || !area) return;
+  const barBottom = bar.getBoundingClientRect().bottom - area.getBoundingClientRect().top;
+  reactionMinY = barBottom + 44;
+  // スピーカーのボタンも、上の帯のすぐ下に置く（スマホでは帯が2段になって高さが変わるため、測って決める）
+  const soundBtn = document.getElementById('soundBtn');
+  if (soundBtn) soundBtn.style.top = (barBottom + 8) + 'px';
+}
+function updateReactionBubble() {
+  const el = document.getElementById('petReaction');
+  if (!el || !petGroup || typeof PET === 'undefined') return;
+  const head = petGroup.userData.head;
+  if (!PET.reaction || !petGroup.visible || !head) {
+    el.classList.remove('show'); // 文字は残したまま、うすくして消す
+    return;
   }
+  if (el.textContent !== PET.reaction) el.textContent = PET.reaction;
+  // 頭の中心（半径0.32）より少し上の点を、画面の位置に直す
+  head.getWorldPosition(reactionPos);
+  reactionPos.y += 0.5;
+  reactionPos.project(camera);
+  // ペットが画面の端にいても、絵文字が左右にはみ出さないようにする
+  const x = Math.max(22, Math.min(roomW - 22, (reactionPos.x * 0.5 + 0.5) * roomW));
+  const y = (-reactionPos.y * 0.5 + 0.5) * roomH + Math.sin(PET.bobPhase * 2) * 2;
+  el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + Math.max(reactionMinY, y).toFixed(1) + 'px) translate(-50%, -100%)';
+  el.classList.add('show');
 }
 
 // リサイズ
@@ -1077,6 +1689,7 @@ function onResize() {
   camera.lookAt(0, 0.3, 0);
   camera.updateProjectionMatrix();
   renderer.setSize(roomW, roomH);
+  measureReactionArea();
 }
 
 // ペットの小道具（本・ジョウロ）
@@ -1092,10 +1705,19 @@ function removePetProps() {
 
 // ペットの姿勢を完全にデフォルト（立ち姿）へ戻す
 // 寝転がり・座り・伸び・跳ね・窓見るなどのポーズを一括リセットする
-function resetPetPose() {
+function resetPetPose(snap) {
   if (!petGroup) return;
   // 小道具（本・ジョウロ）を片付ける
   removePetProps();
+  // 一時的な動き（ジャンプ・ゴロン・ボールを持つ腕）が足していた分を消す
+  petAdd.y = 0;
+  petAdd.rx = 0;
+  petAdd.rz = 0;
+  petArmHold = null;
+  // ふだんは、ここではパッと戻さない。しぐさが終わると、animate が立った姿勢へ少しずつ戻す。
+  // snap=true のときだけ、その場で立った姿勢にする（おふろに入る直前のように、続きの動きが立った姿勢を前提にしているとき）
+  if (!snap) return;
+  Object.assign(petPose, POSE_NEUTRAL);
   petGroup.rotation.x = 0;
   petGroup.rotation.z = 0;
   petGroup.position.y = 0;
@@ -1134,7 +1756,8 @@ function spawnCarriedBook() {
 }
 
 // 床に開いて置く本
-function spawnOpenBook() {
+// 開いた本の形（左右のページと表紙）
+function makeOpenBook() {
   const g = new THREE.Group();
   const pageMat = new THREE.MeshLambertMaterial({ color: 0xfffff8 });
   const coverMat = new THREE.MeshLambertMaterial({ color: 0xc0392b });
@@ -1144,13 +1767,37 @@ function spawnOpenBook() {
   pR.position.set(0.08, 0.012, 0); pR.rotation.z = -0.12; g.add(pR);
   const cv = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.01, 0.22), coverMat);
   g.add(cv);
-  // ペットの正面の床に置く
-  const fx = petGroup.position.x + Math.sin(petGroup.rotation.y) * 0.55;
-  const fz = petGroup.position.z + Math.cos(petGroup.rotation.y) * 0.55;
+  return g;
+}
+
+// 開いた本を、ペットの正面の床に置く（dist = 足もとから本までの長さ。うつ伏せの顔の前に来る長さにする）
+function spawnOpenBook(dist) {
+  const g = makeOpenBook();
+  const d = dist || 0.55;
+  const fx = petGroup.position.x + Math.sin(petGroup.rotation.y) * d;
+  const fz = petGroup.position.z + Math.cos(petGroup.rotation.y) * d;
   g.position.set(fx, 0.02, fz);
   g.rotation.y = petGroup.rotation.y;
   scene.add(g);
   floorProp = g;
+}
+
+// 開いた本を、あおむけの顔の上に持たせる（ページが顔の方を向く。体といっしょに動く）
+function spawnHeldOpenBook() {
+  const g = makeOpenBook();
+  g.rotation.x = -Math.PI / 2;
+  g.position.set(0, 0.56, 0.42);
+  petGroup.add(g);
+  petProp = g;
+}
+
+// 本を読む場所と向き。ちゃぶ台があるときは、カーペットの手前側で、ちゃぶ台に沿って横になる。
+// うつ伏せは足もとから前へ、あおむけは足もとから後ろへ体がのびるので、体のまん中が同じ所に来るよう、足もとの位置を変える
+function readingSpot(pose) {
+  const R = ROOM_L && ROOM_L.read;
+  if (!R) return { x: ROOM_L ? ROOM_L.rug.x : 0, z: ROOM_L ? ROOM_L.rug.z : 0.5, yaw: null };
+  const k = pose === 'supine' ? 0.5 : -0.6;
+  return { x: R.x + R.tx * k, z: R.z + R.tz * k, yaw: Math.atan2(R.tx, R.tz) };
 }
 
 // ジョウロ（水滴付き）
@@ -1196,12 +1843,15 @@ function startReading() {
     }
     if (Math.abs(petGroup.position.x - (-2.0)) < 0.35 && Math.abs(petGroup.position.z - (-2.1)) < 0.35) {
       clearInterval(t1);
-      // 2) 本を手に取ってラグへ運ぶ
+      // 2) 本を手に取ってカーペットへ運ぶ。読む姿勢は、うつ伏せ か あおむけ のどちらか
       spawnCarriedBook();
       PET.reaction = '📖';
-      PET.reactionTimer = 40;
-      PET.targetX = 0.5;
-      PET.targetY = 0.6;
+      PET.reactionTimer = 1.5;
+      petReadPose = Math.random() < 0.5 ? 'prone' : 'supine';
+      const spot = readingSpot(petReadPose);
+      PET.targetX = spot.x / 5 + 0.5;
+      PET.targetY = spot.z / 5 + 0.5;
+      let arrived = false;
       const t2 = setInterval(() => {
         if (Date.now() - begun > 24000 || PET.delivering || !petProp
             || (PET.state !== 'idle' && PET.state !== 'wander')) {
@@ -1209,22 +1859,203 @@ function startReading() {
           removePetProps();
           return;
         }
-        if (Math.abs(petGroup.position.x) < 0.35 && Math.abs(petGroup.position.z - 0.5) < 0.35) {
-          clearInterval(t2);
-          // 3) 本を床に開いて腹這いで読む
-          petGroup.remove(petProp);
-          petProp = null;
-          spawnOpenBook();
+        if (!arrived && Math.hypot(petGroup.position.x - spot.x, petGroup.position.z - spot.z) < 0.07) {
+          // 着いたら止まって、体をのばす向きへ向き直る（ちゃぶ台があるときだけ、向きが決まっている）
+          arrived = true;
           PET.targetX = PET.x;
           PET.targetY = PET.y;
+          if (spot.yaw !== null) petYawTarget = spot.yaw;
+        }
+        if (arrived && (spot.yaw === null || Math.abs(angDiff(spot.yaw, petGroup.rotation.y)) < 0.2)) {
+          clearInterval(t2);
+          // 3) 本を開いて読む（うつ伏せは 本を目の前の床に置く。あおむけは 本を顔の上に持つ）
+          petGroup.remove(petProp);
+          petProp = null;
+          if (petReadPose === 'supine') spawnHeldOpenBook(); else spawnOpenBook(1.22);
           PET.state = 'reading';
-          PET.stateTimer = 350;
+          PET.stateTimer = GESTURE_SEC.reading;
           PET.reaction = '📖';
-          PET.reactionTimer = 60;
+          PET.reactionTimer = 2;
         }
       }, 100);
     }
   }, 100);
+}
+
+// お腹がすいたとき、ボウルの前まで歩いて、ボウルの方を向く（ボウルの上には立たない）。
+// ・ちゃぶ台があるとき: ボウルは ちゃぶ台の上。ちゃぶ台の向こう側（顔が画面のこちらから見える側）に座る。冬は こたつに入る
+// ・ちゃぶ台が無いとき: ボウルは床の (-1.5, 1.5)。その向こう側（約0.5はなれた所）に立つ（前はボウルのほぼ真上に立っていた）
+// sitSec = 座っている秒数（省くと、ふつうの「座る」と同じ長さ）
+let bowlVisitTimer = null;
+function startBowlVisit(sitSec) {
+  if (!petGroup) return;
+  const table = ROOM_L && ROOM_L.table;
+  const bowlX = table ? table.x : -1.5, bowlZ = table ? table.z : 1.5;
+  const standX = table ? ROOM_L.seat.x : -1.95, standZ = table ? ROOM_L.seat.z : 1.275;
+  const tx = standX / 5 + 0.5, ty = standZ / 5 + 0.5;
+  PET.targetX = tx;
+  PET.targetY = ty;
+  PET.reaction = '🍽️';
+  PET.reactionTimer = 1.5;
+  if (bowlVisitTimer) clearInterval(bowlVisitTimer);
+  const begun = Date.now();
+  bowlVisitTimer = setInterval(() => {
+    // やめる条件: 時間切れ・配達・別の行動に切り替わった・行き先が変わった
+    if (Date.now() - begun > 12000 || PET.delivering
+        || (PET.state !== 'idle' && PET.state !== 'wander')
+        || PET.targetX !== tx || PET.targetY !== ty) {
+      clearInterval(bowlVisitTimer); bowlVisitTimer = null;
+      return;
+    }
+    if (Math.hypot(petGroup.position.x - standX, petGroup.position.z - standZ) < 0.06) {
+      clearInterval(bowlVisitTimer); bowlVisitTimer = null;
+      // 着いたら、その場で止まって、ボウルの方へ向き直る（パッと向かず、向き直る）。
+      // 止めてから向きを決める。歩いている間は、進む向きが毎コマ入れ直されるので、先に向きを決めても消えてしまう
+      PET.targetX = PET.x;
+      PET.targetY = PET.y;
+      if (table) {
+        // ちゃぶ台（冬は こたつ）に向かって座る。歩きは行き先の少し手前で止まるので、座る場所ぴったりへ寄せる
+        // （寄せる長さは 0.06 まで。こたつ布団のふちに ちょうど座って、足が布団の中に入るように）
+        petGroup.position.x = standX;
+        petGroup.position.z = standZ;
+        PET.x = PET.targetX = tx;
+        PET.y = PET.targetY = ty;
+        PET.state = 'sitting';
+        PET.stateTimer = sitSec || GESTURE_SEC.sitting;
+      }
+      petYawTarget = Math.atan2(bowlX - petGroup.position.x, bowlZ - petGroup.position.z);
+    }
+  }, 100);
+}
+
+// 眠くなったら、ベッドの横まで歩いて、ベッドに入って眠る（かけ布団をかける）。ベッドが無いときは false を返す
+const BED_SLEEP_SEC = 10;
+let bedVisitTimer = null;
+function startBedSleep() {
+  const B = ROOM_L && ROOM_L.bed;
+  if (!B || !petGroup || PET.delivering || playMode || pettingMode || petProp || floorProp || bathGroup) return false;
+  const tx = B.side.x / 5 + 0.5, ty = B.side.z / 5 + 0.5;
+  PET.targetX = tx;
+  PET.targetY = ty;
+  PET.reaction = '🥱';
+  PET.reactionTimer = 1.5;
+  if (bedVisitTimer) clearInterval(bedVisitTimer);
+  const begun = Date.now();
+  bedVisitTimer = setInterval(() => {
+    // やめる条件: 時間切れ・配達・別の行動に切り替わった・行き先が変わった
+    if (Date.now() - begun > 12000 || PET.delivering
+        || (PET.state !== 'idle' && PET.state !== 'wander')
+        || PET.targetX !== tx || PET.targetY !== ty) {
+      clearInterval(bedVisitTimer); bedVisitTimer = null;
+      return;
+    }
+    if (Math.hypot(petGroup.position.x - B.side.x, petGroup.position.z - B.side.z) < 0.06) {
+      clearInterval(bedVisitTimer); bedVisitTimer = null;
+      // ベッドの横に着いた。ここから跳んで入る（場所と高さは animate が動かす）
+      PET.targetX = PET.x;
+      PET.targetY = PET.y;
+      petYawTarget = 0;
+      petBedSleep = true;
+      PET.state = 'sleep';
+      PET.stateTimer = BED_SLEEP_SEC;
+      // 眠っている間は、ずっと 💤 を出しておく
+      PET.reaction = '💤';
+      PET.reactionTimer = BED_SLEEP_SEC;
+    }
+  }, 100);
+  return true;
+}
+
+// 冬に寝転がるときは、こたつまで歩いて、足を入れて あおむけになる。こたつが無いとき（夏など）は false を返す
+const KOTATSU_LIE_SEC = 9;
+let kotatsuVisitTimer = null;
+function startKotatsuLie() {
+  const K = ROOM_L && ROOM_L.kLie;
+  if (!K || !petGroup || PET.delivering || playMode || pettingMode || petProp || floorProp || bathGroup) return false;
+  const tx = K.ex / 5 + 0.5, ty = K.ez / 5 + 0.5;
+  PET.targetX = tx;
+  PET.targetY = ty;
+  if (kotatsuVisitTimer) clearInterval(kotatsuVisitTimer);
+  const begun = Date.now();
+  kotatsuVisitTimer = setInterval(() => {
+    // やめる条件: 時間切れ・配達・別の行動に切り替わった・行き先が変わった
+    if (Date.now() - begun > 12000 || PET.delivering
+        || (PET.state !== 'idle' && PET.state !== 'wander')
+        || PET.targetX !== tx || PET.targetY !== ty) {
+      clearInterval(kotatsuVisitTimer); kotatsuVisitTimer = null;
+      return;
+    }
+    if (Math.hypot(petGroup.position.x - K.ex, petGroup.position.z - K.ez) < 0.06) {
+      clearInterval(kotatsuVisitTimer); kotatsuVisitTimer = null;
+      // こたつ布団のふちに着いた。こたつの方を向いて、足を入れながら後ろへたおれる（場所は animate が動かす）
+      petGroup.position.x = K.ex;
+      petGroup.position.z = K.ez;
+      PET.x = PET.targetX = tx;
+      PET.y = PET.targetY = ty;
+      petYawTarget = K.yaw;
+      petKotatsuLie = true;
+      PET.state = 'lyingOnRug';
+      PET.stateTimer = KOTATSU_LIE_SEC;
+      PET.reaction = '😴';
+      PET.reactionTimer = 1.7;
+    }
+  }, 100);
+  return true;
+}
+
+// こたつ布団のふくらみを、今の様子に合わせる（足を入れて寝転がると、体の上で布団がふくらむ）
+function updateKotatsuCover() {
+  const cover = kotatsuGroup && kotatsuGroup.userData.parts.kotatsu_cover;
+  if (!cover) return;
+  const s = clamp01((petKotatsuT - 0.35) / 0.65);
+  cover.visible = s > 0;
+  if (s > 0) cover.scale.y = 0.2 + 0.8 * (s * s * (3 - 2 * s));
+}
+
+// かけ布団の形を、今の様子に合わせる（ふだんは たたんだ形。ベッドに入ったら、体にかけた形がふくらんで出てくる）
+function updateBedBlanket() {
+  const parts = bedGroup && bedGroup.userData.parts;
+  if (!parts || !parts.bed_blanketSleep) return;
+  const s = clamp01((petBedT - 0.5) / 0.5);
+  const on = s > 0;
+  parts.bed_blanketSleep.visible = on;
+  if (parts.bed_blanket) parts.bed_blanket.visible = !on;
+  if (parts.bed_fold) parts.bed_fold.visible = !on;
+  if (on) {
+    // マットレスの上の面（高さ 0.22）を動かさずに、上へふくらませる
+    const k = 0.15 + 0.85 * (s * s * (3 - 2 * s));
+    parts.bed_blanketSleep.scale.y = k;
+    parts.bed_blanketSleep.position.y = 0.22 * (1 - k);
+  }
+}
+
+// ベッドで眠っていたら、その場で起こして、ベッドの横に立たせる（おとなりが来た・メールを届けに行く、など、すぐ動くとき）
+function petLeaveBedNow() {
+  // こたつで寝転がっていたときも、その場で起こして、こたつ布団のふちに立たせる
+  if (ROOM_L && ROOM_L.kLie && (petKotatsuLie || petKotatsuT > 0)) {
+    const K = ROOM_L.kLie;
+    if (PET.state === 'lyingOnRug') { PET.state = 'idle'; PET.stateTimer = 0; PET.reaction = null; PET.reactionTimer = 0; }
+    petKotatsuLie = false;
+    petKotatsuT = 0;
+    petGroup.position.set(K.ex, 0, K.ez);
+    PET.x = PET.targetX = K.ex / 5 + 0.5;
+    PET.y = PET.targetY = K.ez / 5 + 0.5;
+    petLastX = K.ex; petLastZ = K.ez;
+    resetPetPose(true);
+    updateKotatsuCover();
+  }
+  if (!ROOM_L || !ROOM_L.bed || (!petBedSleep && petBedT === 0)) return;
+  const B = ROOM_L.bed;
+  if (PET.state === 'sleep') { PET.state = 'idle'; PET.stateTimer = 0; PET.reaction = null; PET.reactionTimer = 0; }
+  petBedSleep = false;
+  petBedT = 0;
+  petBedLift = 0;
+  petGroup.position.set(B.side.x, 0, B.side.z);
+  PET.x = PET.targetX = B.side.x / 5 + 0.5;
+  PET.y = PET.targetY = B.side.z / 5 + 0.5;
+  petLastX = B.side.x; petLastZ = B.side.z;
+  resetPetPose(true);
+  updateBedBlanket();
 }
 
 // 角の植物にジョウロで水をあげる（歩く→植物を向く→注ぐ）
@@ -1242,15 +2073,15 @@ function startWatering() {
     }
     if (Math.abs(petGroup.position.x - 1.9) < 0.35 && Math.abs(petGroup.position.z - (-1.9)) < 0.35) {
       clearInterval(t);
-      // 植物の方を向いてジョウロで注ぐ
-      petGroup.rotation.y = Math.atan2(2.4 - petGroup.position.x, -2.4 - petGroup.position.z);
+      // 植物の方を向いてジョウロで注ぐ（パッと向かず、向き直る）
+      petYawTarget = Math.atan2(2.4 - petGroup.position.x, -2.4 - petGroup.position.z);
       spawnWateringCan();
       PET.targetX = PET.x;
       PET.targetY = PET.y;
       PET.state = 'watering';
-      PET.stateTimer = 250;
+      PET.stateTimer = GESTURE_SEC.watering;
       PET.reaction = '💧';
-      PET.reactionTimer = 60;
+      PET.reactionTimer = 2;
     }
   }, 100);
 }
@@ -1264,8 +2095,10 @@ function onRoomClick3D(e) {
   // ポーズ中ならまず起き上がる
   if (typeof PET !== 'undefined') {
     const wasPosing = PET.state === 'lyingOnRug' || PET.state === 'sitting' || PET.state === 'hopping' || PET.state === 'stretch' || PET.state === 'lookWindow'
-      || PET.state === 'reading' || PET.state === 'watering';
+      || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'sleep';
     if (wasPosing) {
+      // 眠っていたら 💤 も消す
+      if (PET.state === 'sleep') { PET.reaction = null; PET.reactionTimer = 0; }
       PET.state = 'idle';
       PET.stateTimer = 0;
       resetPetPose();
@@ -1346,9 +2179,14 @@ function showBath3D() {
   water.position.y = 0.25;
   bathGroup.add(water);
 
-  // ペットの前に配置
-  const bx = petGroup.position.x + 0.5;
-  const bz = petGroup.position.z;
+  // ペットの前に配置（ベッドで眠っていたら、先にベッドの横へ出す。おけは、ちゃぶ台やベッドに重ならない所へ置く）
+  petLeaveBedNow();
+  const bp = { x: petGroup.position.x + 0.5, z: petGroup.position.z };
+  if (ROOM_L && ROOM_L.table) avoidTable(bp, ROOM_L.table.keep + 0.3);
+  const BB = ROOM_L && ROOM_L.bed && ROOM_L.bed.box;
+  if (BB && bp.x > BB.x0 - 0.2 && bp.x < BB.x1 + 0.2 && bp.z < BB.z1 + 0.2) bp.z = BB.z1 + 0.2;
+  const bx = bp.x;
+  const bz = bp.z;
   bathGroup.position.set(bx, 0, bz);
   bathGroup.scale.set(0.01, 0.01, 0.01);
   scene.add(bathGroup);
@@ -1390,6 +2228,14 @@ function petEnterBath() {
     camera.position.z - bz
   );
   petGroup.rotation.y = faceAngle;
+  petYawTarget = faceAngle; // おふろのあとも、この向きのままでいる
+
+  // おふろの間は専用の状態にする。ふだんの「上下のゆれ」と「手足を元に戻す動き」を止めないと、
+  // おゆにしずむ高さと ひざを曲げた姿が、描く前に消されてしまう（おけの中で立って見えていた）
+  resetPetPose(true);
+  PET.state = 'bath';
+  PET.stateTimer = 0;
+  if (typeof SFX !== 'undefined') SFX.play('splash');
 
   const startTime = performance.now();
   const origY = petGroup.position.y;
@@ -1422,8 +2268,11 @@ function startBubbles() {
   const dropMat = new THREE.MeshBasicMaterial({ color: 0x88ccff, transparent: true, opacity: 0.5 });
   let elapsed = 0;
   let drops = [];
+  // おふろの音: シャワーの「さーっ」を3秒、あわの「ぽこ」を0.45秒ごと
+  if (typeof SFX !== 'undefined') SFX.play('shower');
 
   function spawnBubble() {
+    if (elapsed % 450 === 0 && elapsed <= 3000 && bathGroup && typeof SFX !== 'undefined') SFX.play('bubble');
     if (elapsed > 3000 || !bathGroup) {
       // 水滴を全部消す
       drops.forEach(d => scene.remove(d));
@@ -1516,6 +2365,8 @@ function endBath() {
     bubbles.forEach(b => scene.remove(b));
     bubbles = [];
     if (bathAnimId) cancelAnimationFrame(bathAnimId);
+    // おふろの状態を終える（途中でおでかけなど別の状態になっていたら、そちらを優先する）
+    if (PET.state === 'bath') PET.state = 'idle';
     // きらきらジャンプ
     petJump();
   }, 600);
@@ -1624,23 +2475,14 @@ function onThrowClick(e) {
   if (playBallFlying) return;
 
   // ポーズ中なら先に起き上がる
-  const wasPosing = PET.state === 'lyingOnRug' || PET.state === 'sitting' || PET.state === 'hopping' || PET.state === 'stretch' || PET.state === 'lookWindow';
+  const wasPosing = PET.state === 'lyingOnRug' || PET.state === 'sitting' || PET.state === 'hopping' || PET.state === 'stretch' || PET.state === 'lookWindow'
+    || PET.state === 'sleep';
   if (wasPosing) {
+    // 眠っていたら 💤 も消す
+    if (PET.state === 'sleep') { PET.reaction = null; PET.reactionTimer = 0; }
     PET.state = 'idle';
     PET.stateTimer = 0;
-    petGroup.rotation.x = 0;
-    petGroup.rotation.z = 0;
-    petGroup.position.y = 0;
-    if (petGroup.userData.armL) {
-      petGroup.userData.armL.rotation.x = 0;
-      petGroup.userData.armR.rotation.x = 0;
-      petGroup.userData.armL.rotation.z = -0.35;
-      petGroup.userData.armR.rotation.z = 0.35;
-      petGroup.userData.legL.rotation.x = 0;
-      petGroup.userData.legR.rotation.x = 0;
-      petGroup.userData.legL.rotation.z = 0;
-      petGroup.userData.legR.rotation.z = 0;
-    }
+    resetPetPose(); // 立った姿勢へは、animate が少しずつ戻す
   }
 
   const rect = renderer.domElement.getBoundingClientRect();
@@ -1664,11 +2506,8 @@ function onThrowClick(e) {
     if (petGroup.userData.armR) petGroup.userData.armR.remove(throwBall);
     scene.remove(throwBall);
     throwBall = null;
-    // 腕をデフォルトに戻す
-    if (petGroup.userData.armR) {
-      petGroup.userData.armR.rotation.x = 0;
-      petGroup.userData.armR.rotation.z = 0.35;
-    }
+    // 腕をデフォルトに戻す（animate が少しずつ下ろす）
+    petArmHold = null;
   }
   const ballMat = new THREE.MeshLambertMaterial({ color: 0xe74c3c });
   throwBall = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 12), ballMat);
@@ -1790,6 +2629,13 @@ function onThrowClick(e) {
         if (ball !== throwBall) return;
         if (bounceIdx >= bounceHeights.length) {
           ball.position.y = 0.1;
+          // ボールが ちゃぶ台の下やベッドの中で止まったら、ペットが取りに行ける所まで出す
+          if (ROOM_L) {
+            const lp = { x: ball.position.x, z: ball.position.z };
+            const m1 = avoidTable(lp, ROOM_L.table ? ROOM_L.table.keep + 0.12 : 0);
+            const m2 = avoidBed(lp, 0);
+            if (m1 || m2) { ball.position.x = lp.x; ball.position.z = lp.z; }
+          }
           // バウンス後の最終位置を追跡先に反映
           const landX = ball.position.x;
           const landZ = ball.position.z;
@@ -1801,9 +2647,9 @@ function onThrowClick(e) {
           PET.targetX = (landX / 5) + 0.5;
           PET.targetY = (landZ / 5) + 0.5;
           PET.state = 'play';
-          PET.stateTimer = 80;
+          PET.stateTimer = GESTURE_SEC.play;
           PET.reaction = '❗';
-          PET.reactionTimer = 30;
+          PET.reactionTimer = 1.5;
 
           playChaseInterval = setInterval(() => {
             if (ball !== throwBall) { clearInterval(playChaseInterval); playChaseInterval = null; return; }
@@ -1813,7 +2659,7 @@ function onThrowClick(e) {
               clearInterval(playChaseInterval);
               playChaseInterval = null;
               PET.reaction = '🎾';
-              PET.reactionTimer = 50;
+              PET.reactionTimer = 1.7;
               PET.happy = Math.min(100, PET.happy + 8);
               PET.hunger = Math.max(0, PET.hunger - 3);
               if (typeof updateUI === 'function') updateUI();
@@ -1823,8 +2669,9 @@ function onThrowClick(e) {
                 scene.remove(ball);
                 ball.position.set(0, -0.25, 0);
                 petGroup.userData.armR.add(ball);
-                petGroup.userData.armR.rotation.x = -2.2;
-                petGroup.userData.armR.rotation.z = 0;
+                // ボールを床に戻すまで、右うでを上げたままにする
+                // （以前は、手足を元に戻す動きにすぐ打ち消されて、上げた腕が下がっていた）
+                petArmHold = { x: -2.2, z: 0 };
               }
               petJump();
 
@@ -1835,9 +2682,8 @@ function onThrowClick(e) {
                   petGroup.userData.armR.remove(ball);
                   scene.add(ball);
                   ball.position.set(petGroup.position.x + 0.3, 0.1, petGroup.position.z);
-                  petGroup.userData.armR.rotation.x = 0;
-                  petGroup.userData.armR.rotation.z = 0.35;
                 }
+                petArmHold = null; // 腕は、animate が少しずつ下ろす
                 playBallFlying = false;
                 PET.targetX = PET.x;
                 PET.targetY = PET.y;
@@ -1892,7 +2738,7 @@ function showSnack3D() {
     camera.position.x - petGroup.position.x,
     camera.position.z - petGroup.position.z
   );
-  petGroup.rotation.y = faceAngle;
+  petYawTarget = faceAngle; // パッと向かず、向き直る
   // 移動を止めて正面を維持
   PET.targetX = PET.x;
   PET.targetY = PET.y;
@@ -1923,6 +2769,8 @@ function showSnack3D() {
   group.scale.set(0.01, 0.01, 0.01);
   petGroup.add(group);
   snackMesh = group;
+  // おやつの音: 出てきたときに「ぽん」、食べるときに「もぐもぐ」
+  if (typeof SFX !== 'undefined') SFX.play('pop');
 
   // ポップアニメーション
   const startTime = performance.now();
@@ -1936,6 +2784,7 @@ function showSnack3D() {
       group.scale.set(1, 1, 1);
       // 食べるアニメーション（2秒後に縮小して消える＋ジャンプ）
       setTimeout(() => {
+        if (typeof SFX !== 'undefined') SFX.play('munch');
         const eatStart = performance.now();
         function eatAnim(now2) {
           const et = Math.min((now2 - eatStart) / 400, 1);
@@ -1951,7 +2800,7 @@ function showSnack3D() {
             snackMesh = null;
             // 喜びリアクション
             PET.reaction = '💕';
-            PET.reactionTimer = 60;
+            PET.reactionTimer = 2;
             petJump();
           }
         }
@@ -1965,6 +2814,7 @@ function showSnack3D() {
 // 配達3D演出: ペットがドアに歩いて出ていく
 let letterMesh = null;
 function deliveryWalkToDoor(callback) {
+  petLeaveBedNow(); // ベッドで眠っていたら、起きてから届けに行く
   // 手紙を持たせる
   const letterGroup = new THREE.Group();
   const envelope = new THREE.Mesh(
@@ -2001,12 +2851,15 @@ function deliveryWalkToDoor(callback) {
         const startTime = performance.now();
         const startX = petGroup.position.x;
         const duration = 800;
+        // ドアを出る間は、この処理がペットを運ぶ（animate は自分で歩かせず、運ばれる向きに合わせて足を動かす）
+        petMarkScripted(1.2);
         function walkOut(now) {
           const t = Math.min((now - startTime) / duration, 1);
           petGroup.position.x = startX + (exitX - startX) * t;
           if (t < 1) {
             requestAnimationFrame(walkOut);
           } else {
+            petMarkScripted(0);
             petGroup.visible = false;
             petGroup.position.x = startX;
             if (letterMesh) { petGroup.remove(letterMesh); letterMesh = null; }
@@ -2031,6 +2884,11 @@ function deliveryReturn() {
   petGroup.position.set(outsideX, 0, doorZ);
   petGroup.scale.set(1, 1, 1);
   petGroup.visible = true;
+  // 部屋に入るまでは、この処理がペットを運ぶ（animate は自分で歩かせない）。入る向きを向かせておく
+  petMarkScripted(2.0);
+  petYawTarget = Math.PI / 2;
+  petGroup.rotation.y = Math.PI / 2;
+  resetPetPose(true);
 
   // ドアを開ける
   animateDoor(true, () => {
@@ -2043,6 +2901,7 @@ function deliveryReturn() {
       if (t < 1) {
         requestAnimationFrame(walkIn);
       } else {
+        petMarkScripted(0);
         // ドアを閉める
         animateDoor(false, () => {
           // 部屋の中央に戻る
@@ -2062,16 +2921,16 @@ function petRollOver() {
   if (!petGroup || pettingAnim) return;
   pettingAnim = true;
   const startTime = performance.now();
-  const origY = petGroup.position.y;
   const duration = 2500;
 
+  // 傾きと高さは petAdd に足す（animate が、ふだんの姿勢にこの分を足して描く）
   function tick(now) {
     const t = (now - startTime) / duration;
     if (t >= 1) {
       // 元に戻す
-      petGroup.rotation.x = 0;
-      petGroup.rotation.z = 0;
-      petGroup.position.y = origY;
+      petAdd.rx = 0;
+      petAdd.rz = 0;
+      petAdd.y = 0;
       pettingAnim = false;
       return;
     }
@@ -2079,20 +2938,20 @@ function petRollOver() {
     if (t < 0.15) {
       // ゴロンと倒れる（X軸回転で仰向けに）
       const p = t / 0.15;
-      petGroup.rotation.x = p * (-Math.PI / 2.2);
-      petGroup.position.y = origY + p * 0.05;
+      petAdd.rx = p * (-Math.PI / 2.2);
+      petAdd.y = p * 0.05;
     } else if (t < 0.85) {
       // ジタバタ（手足をバタバタ＝Z軸で左右に揺れる）
       const jt = (t - 0.15) / 0.7;
-      petGroup.rotation.x = -Math.PI / 2.2;
-      petGroup.rotation.z = Math.sin(jt * Math.PI * 8) * 0.25;
-      petGroup.position.y = origY + 0.05 + Math.sin(jt * Math.PI * 6) * 0.02;
+      petAdd.rx = -Math.PI / 2.2;
+      petAdd.rz = Math.sin(jt * Math.PI * 8) * 0.25;
+      petAdd.y = 0.05 + Math.sin(jt * Math.PI * 6) * 0.02;
     } else {
       // 起き上がる
       const p = (t - 0.85) / 0.15;
-      petGroup.rotation.x = -Math.PI / 2.2 * (1 - p);
-      petGroup.rotation.z = 0;
-      petGroup.position.y = origY + 0.05 * (1 - p);
+      petAdd.rx = -Math.PI / 2.2 * (1 - p);
+      petAdd.rz = 0;
+      petAdd.y = 0.05 * (1 - p);
     }
 
     requestAnimationFrame(tick);
@@ -2103,24 +2962,24 @@ function petRollOver() {
 // 嬉しいジャンプ演出
 function petJump() {
   if (!petGroup) return;
-  const startY = petGroup.position.y;
   const startTime = performance.now();
+  // 跳ぶ高さは petAdd.y に足す（animate が、ふだんの高さにこの分を足して描く）
   function animJump(now) {
     const t = (now - startTime) / 500;
     if (t < 1) {
-      petGroup.position.y = startY + Math.sin(t * Math.PI) * 0.4;
+      petAdd.y = Math.sin(t * Math.PI) * 0.4;
       requestAnimationFrame(animJump);
     } else {
-      petGroup.position.y = startY;
+      petAdd.y = 0;
       // 2回目の小ジャンプ
       const start2 = performance.now();
       function animJump2(now2) {
         const t2 = (now2 - start2) / 350;
         if (t2 < 1) {
-          petGroup.position.y = startY + Math.sin(t2 * Math.PI) * 0.2;
+          petAdd.y = Math.sin(t2 * Math.PI) * 0.2;
           requestAnimationFrame(animJump2);
         } else {
-          petGroup.position.y = startY;
+          petAdd.y = 0;
         }
       }
       requestAnimationFrame(animJump2);
@@ -2137,9 +2996,34 @@ let visitorGroup = null;
 let visitorAnimating = false;
 let visitorStaying = false; // 手紙を渡したあと、しばらく部屋で一緒に過ごす
 
-function buildVisitorPet(hexColor) {
+// 手紙（訪問ペットが持ってくる）
+function makeVisitorLetter() {
+  const letter = new THREE.Group();
+  const env = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.02), new THREE.MeshLambertMaterial({ color: 0xfff8dc }));
+  letter.add(env);
+  const seal = new THREE.Mesh(new THREE.CircleGeometry(0.025, 8), new THREE.MeshLambertMaterial({ color: 0xe74c3c }));
+  seal.position.set(0, 0, 0.015); letter.add(seal);
+  letter.position.set(0, 0.55, 0.25);
+  return letter;
+}
+
+function buildVisitorPet(hexColor, animal) {
   const group = new THREE.Group();
   const c = parseInt(hexColor.replace('#', ''), 16) || 0xffb347;
+  // 送り主のどうぶつに CadKit で作った形があれば、その形で来る
+  // （どうぶつが分からない古いメールと、形のデータがまだ無いネコ・イヌは、下の今までの形で来る）
+  const built = buildPetFromModel(group, animal || 'bear', c);
+  if (built) {
+    group.userData.head = built.head;
+    group.userData.legL = built.legL; // ちゃぶ台に座るとき、足を前へのばす
+    group.userData.legR = built.legR;
+    // 自分のペットと同じく、腕を少し開いて立つ
+    built.armL.rotation.z = -0.35;
+    built.armR.rotation.z = 0.35;
+    group.userData.letter = makeVisitorLetter();
+    group.add(group.userData.letter);
+    return group;
+  }
   const r = (c >> 16) & 0xff, g = (c >> 8) & 0xff, b = c & 0xff;
   const dark = ((Math.max(0, r - 30)) << 16) | ((Math.max(0, g - 30)) << 8) | Math.max(0, b - 30);
   const main = new THREE.MeshLambertMaterial({ color: c });
@@ -2208,18 +3092,20 @@ function buildVisitorPet(hexColor) {
 }
 
 // 訪問ペットが来る演出
-function visitorPetArrive(petColor, petName, callback) {
+function visitorPetArrive(petColor, petName, callback, petAnimal) {
   if (visitorAnimating || !scene) return;
   visitorAnimating = true;
+  const stayTimers = []; // しばらく部屋にいる間の予定（帰るときに消す）
+  petLeaveBedNow(); // ベッドで眠っていたら、起きて出むかえる
 
   const doorX = -ROOM_SIZE / 2 + 0.3;
   const doorZ = 0.5;
   const outsideX = -ROOM_SIZE / 2 - 1.5;
 
   // 訪問ペットを構築
-  visitorGroup = buildVisitorPet(petColor || '#ff8fa3');
+  visitorGroup = buildVisitorPet(petColor || '#ff8fa3', petAnimal);
   visitorGroup.position.set(outsideX, 0, doorZ);
-  visitorGroup.scale.set(0.85, 0.85, 0.85); // 少し小さめ
+  // 大きさは、自分のペットと同じ（以前は 0.85倍にしていたので、並ぶと小さく見えていた）
   scene.add(visitorGroup);
 
   // フェーズ1: ドアを開けて入ってくる
@@ -2244,8 +3130,13 @@ function visitorPetArrive(petColor, petName, callback) {
 
   function walkToMyPet() {
     if (!petGroup) { finishVisit(); return; }
-    const targetX = petGroup.position.x - 0.5;
-    const targetZ = petGroup.position.z;
+    // 自分のペットのとなりまで歩く（行き先も途中も、ちゃぶ台やベッドの中へは入らない）
+    const vt = { x: petGroup.position.x - 0.5, z: petGroup.position.z };
+    const vKeep = ROOM_L && ROOM_L.table ? ROOM_L.table.keep : 0;
+    avoidTable(vt, vKeep);
+    avoidBed(vt, 0);
+    const targetX = vt.x;
+    const targetZ = vt.z;
     const startX = visitorGroup.position.x;
     const startZ = visitorGroup.position.z;
     const startTime = performance.now();
@@ -2254,6 +3145,7 @@ function visitorPetArrive(petColor, petName, callback) {
       const t = Math.min((now - startTime) / 1200, 1);
       visitorGroup.position.x = startX + (targetX - startX) * t;
       visitorGroup.position.z = startZ + (targetZ - startZ) * t;
+      avoidTable(visitorGroup.position, vKeep - 0.02);
       visitorGroup.position.y = Math.abs(Math.sin(t * Math.PI * 5)) * 0.04;
       // 自分のペットの方を向く
       visitorGroup.lookAt(petGroup.position.x, 0, petGroup.position.z);
@@ -2270,7 +3162,7 @@ function visitorPetArrive(petColor, petName, callback) {
   function playTogether() {
     // 自分のペットも訪問ペットの方を向く
     if (petGroup) {
-      petGroup.lookAt(visitorGroup.position.x, 0, visitorGroup.position.z);
+      petYawTarget = Math.atan2(visitorGroup.position.x - petGroup.position.x, visitorGroup.position.z - petGroup.position.z);
     }
 
     const startTime = performance.now();
@@ -2279,6 +3171,7 @@ function visitorPetArrive(petColor, petName, callback) {
     function animPlay(now) {
       const t = (now - startTime) / duration;
       if (t > 1) {
+        petAdd.y = 0; // じゃれ合いで はずんでいた分を消す
         // じゃれ合い終了 → 手紙を渡す演出
         dropLetter();
         return;
@@ -2288,7 +3181,7 @@ function visitorPetArrive(petColor, petName, callback) {
       const bounce1 = Math.abs(Math.sin(t * Math.PI * 6)) * 0.15;
       const bounce2 = Math.abs(Math.sin(t * Math.PI * 6 + Math.PI / 2)) * 0.15;
       if (visitorGroup) visitorGroup.position.y = bounce1;
-      if (petGroup) petGroup.position.y = bounce2;
+      petAdd.y = bounce2;
 
       // 頭を傾げ合う
       const tilt = Math.sin(t * Math.PI * 4) * 0.2;
@@ -2326,13 +3219,37 @@ function visitorPetArrive(petColor, petName, callback) {
     // （animate()内で自分のペットに付いて歩く・一緒におやつ・ボール追いかけ）
     visitorStaying = true;
     showToast('しばらく あそんでいく みたいだよ！');
-    setTimeout(() => {
+    // いる間の予定（60秒）: 3秒後に、いっしょに ちゃぶ台（冬は こたつ）に座る → 22秒後と40秒後に、いっしょに跳ねて遊ぶ → 帰る。
+    // 自分のペットが ほかのこと（おふろ・おでかけ・ボール遊び・眠りなど）をしている間は、その回をとばす
+    const free = () => visitorStaying && typeof PET !== 'undefined' && !PET.delivering && !playMode
+      && !(typeof pettingMode !== 'undefined' && pettingMode) && !bathGroup && !petProp && !floorProp
+      && (PET.state === 'idle' || PET.state === 'wander');
+    stayTimers.push(setTimeout(() => {
+      if (free() && ROOM_L && ROOM_L.table) {
+        startBowlVisit(10);
+        PET.reaction = '😊';
+        PET.reactionTimer = 1.5;
+      }
+    }, 3000));
+    [22000, 40000].forEach((ms) => stayTimers.push(setTimeout(() => {
+      if (!free()) return;
+      PET.targetX = PET.x;
+      PET.targetY = PET.y;
+      PET.state = 'hopping';
+      PET.stateTimer = GESTURE_SEC.hopping;
+      PET.reaction = '🎵';
+      PET.reactionTimer = 2;
+    }, ms)));
+    stayTimers.push(setTimeout(() => {
       visitorStaying = false;
       if (visitorGroup) visitorLeave();
-    }, 45000);
+    }, 60000));
   }
 
   function visitorLeave() {
+    // 座っていたら、立ってから帰る
+    const vu = visitorGroup.userData;
+    if (vu.legL) { vu.legL.rotation.x = 0; vu.legR.rotation.x = 0; }
     const doorX = -ROOM_SIZE / 2 + 0.3;
     const doorZ = 0.5;
     const startX = visitorGroup.position.x;
@@ -2373,11 +3290,9 @@ function visitorPetArrive(petColor, petName, callback) {
     if (visitorGroup) { scene.remove(visitorGroup); visitorGroup = null; }
     visitorAnimating = false;
     visitorStaying = false;
+    stayTimers.forEach(clearTimeout); // いる間の予定が残っていたら消す
     // 自分のペットの位置をリセット
-    if (petGroup) {
-      petGroup.position.y = 0;
-      if (petGroup.userData.head) petGroup.userData.head.rotation.z = 0;
-    }
+    petAdd.y = 0; // 頭の傾きは、animate が少しずつ戻す
     if (callback) callback();
   }
 }
