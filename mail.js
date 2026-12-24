@@ -179,8 +179,8 @@ function scheduleVisit(ms) {
 function startNextVisit() {
   visitTimer = null;
   if (visitNow || !visitQueue.length) return;
-  // 画面が見えていない間と、自分のペットが おでかけしている間は、待つ
-  if ((typeof PET !== 'undefined' && PET.delivering) || (petGroup && !petGroup.visible)) visitHoldUntil = Date.now() + 3500;
+  // 画面が見えていない間と、自分のペットが おでかけ・おふろの間は、待つ
+  if ((typeof PET !== 'undefined' && PET.delivering) || (petGroup && !petGroup.visible) || bathGroup) visitHoldUntil = Date.now() + 3500;
   if (document.hidden || Date.now() < visitHoldUntil) { scheduleVisit(1000); return; }
   const v = visitQueue[0];
   const owner = v.ownerName ? v.ownerName + 'さんの ' : '';
@@ -200,6 +200,7 @@ function startNextVisit() {
     onLetter: () => {
       v.handed = true;
       markVisitSeen(v.ids);
+      updateLetterBtn();
       if (typeof noteEvent === 'function') noteEvent('visitor', { who, guide: v.uid === GUIDE_UID });
     },
   });
@@ -579,6 +580,7 @@ function visibleInbox() {
 
 // メールリスト描画
 function renderMailList() {
+  updateLetterBtn();
   const list = document.getElementById('mailList');
   let items = [];
 
@@ -667,6 +669,34 @@ async function openMail(tab, index) {
   document.getElementById('diaryOverlay').classList.add('show');
   renderMailList();
   refreshVisitorCard(); // 札の「よむ」を「よんだよ」に変える
+}
+
+// ── 部屋の 封筒のボタン ──
+// 読んでいない手紙があるとき、部屋の右上に 封筒と数を出す。スマホで部屋を見ていて、メールの画面が見えていないときも気づけるように。
+// 案内役の手紙だけは、ハコブが渡すまで出さない（最初の一通は、ペットから受け取ってほしいため）
+function unreadLetters() {
+  const carried = (id) => (visitNow && !visitNow.handed && visitNow.ids.includes(id)) || visitQueue.some((v) => v.ids.includes(id));
+  return visibleInbox().filter((m) => !m.read && !(m.guide && carried(m.id)));
+}
+let letterCountShown = 0;
+function updateLetterBtn() {
+  const btn = document.getElementById('letterBtn');
+  if (!btn) return;
+  const n = unreadLetters().length;
+  btn.classList.toggle('show', n > 0);
+  document.getElementById('letterCount').textContent = n > 99 ? '99+' : String(n);
+  btn.setAttribute('aria-label', 'よんでいない てがみが ' + n + 'つう あるよ。おして よむ');
+  if (n > letterCountShown) { // ふえたときは、はずんで知らせる
+    btn.classList.remove('arrive');
+    void btn.offsetWidth;
+    btn.classList.add('arrive');
+  }
+  letterCountShown = n;
+  if (typeof placeZoomBtn === 'function') placeZoomBtn();
+}
+function readFromRoom() {
+  const mail = unreadLetters().pop(); // いちばん古いもの
+  if (mail) openMail('inbox', visibleInbox().findIndex((m) => m.id === mail.id));
 }
 
 // ── 返事を書く ──

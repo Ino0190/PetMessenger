@@ -30,7 +30,10 @@ function setCamHome() {
 }
 // いま目ざす見え方（寄っているときは、見る向きは そのままで、見る点へ近づいた所）
 function camGoal(out) {
-  if (camZoom) {
+  if (bathView) { // おふろの部屋を見ている間（bath_room.js）
+    out.look.copy(bathView.look);
+    out.pos.copy(bathView.pos);
+  } else if (camZoom) {
     out.look.copy(camZoom);
     out.pos.copy(camHome.pos).sub(camHome.look).multiplyScalar(ZOOM_K).add(camZoom);
   } else {
@@ -100,7 +103,7 @@ function onZoomTap(e) {
   lastTap = pair ? null : { t: now, x: e.clientX, y: e.clientY };
   if (!pair) return;
   // ボール遊び・なでている間は、押す動きを そちらに使う
-  if (playMode || (typeof pettingMode !== 'undefined' && pettingMode)) return;
+  if (playMode || (typeof pettingMode !== 'undefined' && pettingMode) || bathGroup) return;
   if (camZoom) zoomOut(); else zoomAt(e);
 }
 
@@ -1824,9 +1827,9 @@ function animate(ts) {
       // 体が後ろへ たおれているほど（こたつ・ベッド・あおむけで本・なでたときのゴロン）、しっぽを たたむ（床に めりこまないように）
       const tj = petGroup.userData.tailJoint;
       swayPetTail(tj, petGroup.userData.tailType, PET.bobPhase, !!PET.reaction || PET.state === 'eat', clamp01((-petGroup.rotation.x - 0.4) / 0.6));
-      // おふろの間は、しっぽを おゆの中に しまう（ネコの長い しっぽが、おけの かべを つきぬけて見えるため）。
+      // おふろの間は、しっぽを おゆの中に しまう（ネコの長い しっぽが、浴槽の かべを つきぬけて見えるため）。
       // 入るときに少しずつ縮めて、出るときに少しずつ戻す
-      petTailHide += ((PET.state === 'bath' ? 1 : 0) - petTailHide) * (1 - Math.exp(-dt * 8));
+      petTailHide += ((bathSoak ? 1 : 0) - petTailHide) * (1 - Math.exp(-dt * 8));
       tj.visible = petTailHide < 0.98;
       tj.scale.setScalar(Math.max(0.02, 1 - petTailHide));
     } else if (petGroup.userData.tailType === 'cat' && petGroup.userData.tailSegs) {
@@ -1868,7 +1871,7 @@ function animate(ts) {
   if (petEyeL && petEyeR) {
     const t = Date.now() % 4000;
     let sy = 1;
-    if (typeof PET !== 'undefined' && PET.state === 'sleep') {
+    if (typeof PET !== 'undefined' && (PET.state === 'sleep' || bathBliss)) {
       sy = 0.15;
     } else if (t < 120) {
       const bt = t < 60 ? t / 60 : (120 - t) / 60;
@@ -1905,7 +1908,7 @@ function animate(ts) {
     // ドアの外の空も同じ色に連動（ドアを開けた時に窓と同じ空が見える）
     if (doorSky) doorSky.material.color.setHex(skyColor);
     // 背景色（ドアの隙間から見える空）も連動
-    scene.background.setHex(skyColor);
+    scene.background.setHex(bathView ? BATH_COLOR : skyColor); // おふろの部屋では、その部屋の色
   }
 
   // 訪問ペットの滞在アニメーション（自分のペットに付いて歩く・一緒に遊ぶ）
@@ -2087,6 +2090,13 @@ function placeZoomBtn() {
   if (!zoomBtn || !soundBtn || !area) return;
   const a = area.getBoundingClientRect(), s = soundBtn.getBoundingClientRect();
   let top = s.bottom - a.top + 8;
+  // 封筒のボタン（読んでいない手紙があるとき）は、音のボタンのすぐ下。「もどる」は、その下に出す
+  const letterBtn = document.getElementById('letterBtn');
+  if (letterBtn && letterBtn.classList.contains('show')) {
+    letterBtn.style.top = Math.round(top + 4) + 'px';
+    letterBtn.style.right = Math.round(a.right - s.right + (s.width - letterBtn.offsetWidth) / 2) + 'px';
+    top += 4 + letterBtn.offsetHeight + 10;
+  }
   visitorCardBox = null;
   if (card && card.classList.contains('show')) {
     const c = card.getBoundingClientRect();
@@ -2536,6 +2546,7 @@ function startWatering() {
 // 3Dクリック（レイキャスト → 床の交点を取得）
 function onRoomClick3D(e) {
   if (typeof PET !== 'undefined' && PET.delivering) return;
+  if (bathGroup) { bathTapAt = performance.now(); return; } // おふろの間は、あわが ふえる
   // ボール投げモード中・なでなでモード中は歩行させない
   if (playMode || pettingMode) return;
   // 届けに来たペットを押したら、なでる（自分のペットは歩かせない）
@@ -2585,244 +2596,6 @@ function onRoomClick3D(e) {
 // drawRoom/drawPetは3D版では不要（互換用の空関数）
 function drawRoom() {}
 function drawPet() {}
-
-// お風呂3D演出
-let bathGroup = null;
-let bubbles = [];
-let bathAnimId = null;
-
-function showBath3D() {
-  if (bathGroup) { scene.remove(bathGroup); bathGroup = null; }
-  bubbles = [];
-
-  bathGroup = new THREE.Group();
-
-  // 木桶（全周の丸い桶）
-  const woodColor = new THREE.MeshLambertMaterial({ color: 0xc8956c });
-  const woodDark = new THREE.MeshLambertMaterial({ color: 0xa07050 });
-  // 桶の外壁
-  const tubOuter = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.38, 0.3, 20, 1, true), woodColor);
-  tubOuter.position.y = 0.15;
-  bathGroup.add(tubOuter);
-  // 桶の内壁（少し小さく、暗い色）
-  const tubInner = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.34, 0.28, 20, 1, true), woodDark);
-  tubInner.position.y = 0.15;
-  bathGroup.add(tubInner);
-  // 底
-  const tubBottom = new THREE.Mesh(
-    new THREE.CircleGeometry(0.34, 20),
-    woodDark
-  );
-  tubBottom.rotation.x = -Math.PI / 2;
-  tubBottom.position.y = 0.01;
-  bathGroup.add(tubBottom);
-  // たが（桶の帯、2本）
-  const bandMat = new THREE.MeshLambertMaterial({ color: 0x555555 });
-  const band1 = new THREE.Mesh(new THREE.TorusGeometry(0.41, 0.012, 8, 20), bandMat);
-  band1.rotation.x = Math.PI / 2; band1.position.y = 0.08;
-  bathGroup.add(band1);
-  const band2 = new THREE.Mesh(new THREE.TorusGeometry(0.40, 0.012, 8, 20), bandMat);
-  band2.rotation.x = Math.PI / 2; band2.position.y = 0.24;
-  bathGroup.add(band2);
-  // お湯（水色、半透明）
-  const waterMat = new THREE.MeshLambertMaterial({ color: 0xadd8e6, transparent: true, opacity: 0.6 });
-  const water = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.02, 20), waterMat);
-  water.position.y = 0.25;
-  bathGroup.add(water);
-
-  // ペットの前に配置（ベッドで眠っていたら、先にベッドの横へ出す。おけは、ちゃぶ台やベッドに重ならない所へ置く）
-  petLeaveBedNow();
-  const bp = { x: petGroup.position.x + 0.5, z: petGroup.position.z };
-  if (ROOM_L && ROOM_L.table) avoidTable(bp, ROOM_L.table.keep + 0.3);
-  if (ROOM_L && ROOM_L.fish) avoidFish(bp, ROOM_L.fish.keep + 0.3);
-  const BB = ROOM_L && ROOM_L.bed && ROOM_L.bed.box;
-  if (BB && bp.x > BB.x0 - 0.2 && bp.x < BB.x1 + 0.2 && bp.z < BB.z1 + 0.2) bp.z = BB.z1 + 0.2;
-  const bx = bp.x;
-  const bz = bp.z;
-  bathGroup.position.set(bx, 0, bz);
-  bathGroup.scale.set(0.01, 0.01, 0.01);
-  scene.add(bathGroup);
-
-  // ポップアニメーション
-  const startTime = performance.now();
-  function animPop(now) {
-    const t = (now - startTime) / 300;
-    if (t < 1) {
-      const s = t * t * (3 - 2 * t);
-      bathGroup.scale.set(s, s, s);
-      requestAnimationFrame(animPop);
-    } else {
-      bathGroup.scale.set(1, 1, 1);
-      // ペットをお風呂に向かわせる
-      PET.targetX = (bx / 5) + 0.5;
-      PET.targetY = (bz / 5) + 0.5;
-      // 到着したらお風呂に入る
-      setTimeout(() => petEnterBath(), 1500);
-    }
-  }
-  requestAnimationFrame(animPop);
-}
-
-function petEnterBath() {
-  if (!petGroup || !bathGroup) return;
-  // まずペットを桶の真上に移動させる
-  const bx = bathGroup.position.x;
-  const bz = bathGroup.position.z;
-  petGroup.position.x = bx;
-  petGroup.position.z = bz;
-  PET.x = (bx / 5) + 0.5;
-  PET.y = (bz / 5) + 0.5;
-  PET.targetX = PET.x;
-  PET.targetY = PET.y;
-  // カメラ方向を向かせる
-  const faceAngle = Math.atan2(
-    camera.position.x - bx,
-    camera.position.z - bz
-  );
-  petGroup.rotation.y = faceAngle;
-  petYawTarget = faceAngle; // おふろのあとも、この向きのままでいる
-
-  // おふろの間は専用の状態にする。ふだんの「上下のゆれ」と「手足を元に戻す動き」を止めないと、
-  // おゆにしずむ高さと ひざを曲げた姿が、描く前に消されてしまう（おけの中で立って見えていた）
-  resetPetPose(true);
-  PET.state = 'bath';
-  PET.stateTimer = 0;
-  if (typeof SFX !== 'undefined') SFX.play('splash');
-
-  const startTime = performance.now();
-  const origY = petGroup.position.y;
-  const origRotX = petGroup.rotation.x;
-  function sink(now) {
-    const t = Math.min((now - startTime) / 700, 1);
-    const ease = t * t * (3 - 2 * t);
-    // 沈む（胴体が水面下に）
-    petGroup.position.y = origY - ease * 0.22;
-    // 少し顔を上に向ける
-    petGroup.rotation.x = origRotX + ease * 0.25;
-    // 体育座り: 足を前に曲げる＋腕を膝に乗せる
-    if (petGroup.userData.legL) {
-      petGroup.userData.legL.rotation.x = ease * 1.2;
-      petGroup.userData.legR.rotation.x = ease * 1.2;
-      petGroup.userData.armL.rotation.x = ease * 0.8;
-      petGroup.userData.armR.rotation.x = ease * 0.8;
-      petGroup.userData.armL.rotation.z = -ease * 0.5;
-      petGroup.userData.armR.rotation.z = ease * 0.5;
-    }
-    if (t < 1) requestAnimationFrame(sink);
-    else startBubbles();
-  }
-  requestAnimationFrame(sink);
-}
-
-function startBubbles() {
-  // 泡＋シャワー水滴（3秒間）
-  const bubbleMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7 });
-  const dropMat = new THREE.MeshBasicMaterial({ color: 0x88ccff, transparent: true, opacity: 0.5 });
-  let elapsed = 0;
-  let drops = [];
-  // おふろの音: シャワーの「さーっ」を3秒、あわの「ぽこ」を0.45秒ごと
-  if (typeof SFX !== 'undefined') SFX.play('shower');
-
-  function spawnBubble() {
-    if (elapsed % 450 === 0 && elapsed <= 3000 && bathGroup && typeof SFX !== 'undefined') SFX.play('bubble');
-    if (elapsed > 3000 || !bathGroup) {
-      // 水滴を全部消す
-      drops.forEach(d => scene.remove(d));
-      drops = [];
-      endBath();
-      return;
-    }
-    const size = 0.02 + Math.random() * 0.03;
-    const bubble = new THREE.Mesh(new THREE.SphereGeometry(size, 6, 6), bubbleMat.clone());
-    bubble.position.set(
-      bathGroup.position.x + (Math.random() - 0.5) * 0.5,
-      0.25,
-      bathGroup.position.z + (Math.random() - 0.5) * 0.5
-    );
-    bubble.userData = { vy: 0.005 + Math.random() * 0.005, life: 0 };
-    scene.add(bubble);
-    bubbles.push(bubble);
-    // シャワー水滴（上から落ちてくる）
-    for (let i = 0; i < 3; i++) {
-      const drop = new THREE.Mesh(new THREE.SphereGeometry(0.01, 4, 4), dropMat.clone());
-      drop.position.set(
-        bathGroup.position.x + (Math.random() - 0.5) * 0.5,
-        1.2 + Math.random() * 0.3,
-        bathGroup.position.z + (Math.random() - 0.5) * 0.5
-      );
-      drop.userData = { vy: -0.03 - Math.random() * 0.02 };
-      scene.add(drop);
-      drops.push(drop);
-    }
-    elapsed += 150;
-    setTimeout(spawnBubble, 150);
-  }
-  spawnBubble();
-
-  // 泡＋水滴のアニメーション
-  function animBubbles() {
-    bubbles.forEach((b, i) => {
-      b.position.y += b.userData.vy;
-      b.userData.life++;
-      b.material.opacity = Math.max(0, 0.7 - b.userData.life * 0.02);
-      if (b.userData.life > 35) {
-        scene.remove(b);
-        bubbles.splice(i, 1);
-      }
-    });
-    // 水滴の落下
-    for (let i = drops.length - 1; i >= 0; i--) {
-      const d = drops[i];
-      d.position.y += d.userData.vy;
-      if (d.position.y < 0.25) {
-        scene.remove(d);
-        drops.splice(i, 1);
-      }
-    }
-    if (bubbles.length > 0 || drops.length > 0 || elapsed <= 3000) {
-      bathAnimId = requestAnimationFrame(animBubbles);
-    }
-  }
-  bathAnimId = requestAnimationFrame(animBubbles);
-}
-
-function endBath() {
-  // ペットを元の高さ＋姿勢に戻す
-  if (petGroup) {
-    const startTime = performance.now();
-    const curY = petGroup.position.y;
-    const curRotX = petGroup.rotation.x;
-    function rise(now) {
-      const t = Math.min((now - startTime) / 400, 1);
-      const ease = t * t * (3 - 2 * t);
-      petGroup.position.y = curY + ease * 0.22;
-      petGroup.rotation.x = curRotX - ease * 0.25;
-      // 手足を元に戻す
-      if (petGroup.userData.legL) {
-        petGroup.userData.legL.rotation.x *= (1 - ease);
-        petGroup.userData.legR.rotation.x *= (1 - ease);
-        petGroup.userData.armL.rotation.x *= (1 - ease);
-        petGroup.userData.armR.rotation.x *= (1 - ease);
-        petGroup.userData.armL.rotation.z *= (1 - ease);
-        petGroup.userData.armR.rotation.z *= (1 - ease);
-      }
-      if (t < 1) requestAnimationFrame(rise);
-    }
-    requestAnimationFrame(rise);
-  }
-  // たらいを消す
-  setTimeout(() => {
-    if (bathGroup) { scene.remove(bathGroup); bathGroup = null; }
-    // 残った泡を消す
-    bubbles.forEach(b => scene.remove(b));
-    bubbles = [];
-    if (bathAnimId) cancelAnimationFrame(bathAnimId);
-    // おふろの状態を終える（途中でおでかけなど別の状態になっていたら、そちらを優先する）
-    if (PET.state === 'bath') PET.state = 'idle';
-    // きらきらジャンプ
-    petJump();
-  }, 600);
-}
 
 // ボール投げモード
 let playMode = false;
@@ -3911,14 +3684,16 @@ function updatePetTalk(dt) {
 const PASSER_SEC = 3.8;      // 窓を通り抜けるのに かかる秒
 const PASSER_PX = 256;       // ペットを描く絵の大きさ（たて・よこ）
 const PASSER_SIZE = 215;     // 景色の絵（512×366）の中での、その絵の大きさ
-let passerQueue = [];        // これから通るペット { color, animal }（3匹まで）
-let passer = null;           // いま通っているペット { group, t }
+let passerQueue = [];        // これから通るペット { color, animal, dir }（3匹まで。dir は 走る向き: 1 = 右へ / -1 = 左へ）
+let passer = null;           // いま通っているペット { group, t, dir }
 let passerGL = null;         // ペットを描く道具 { renderer, scene, camera, amb, sun }
 
-// first が true のとき（自分のペットが出かけたとき）は、順番のいちばん前に入れる
-function queueWindowPasser(color, animal, first) {
-  if (!windowSky || !windowSky.material.map || typeof WINDOW_VIEW === 'undefined' || (passerQueue.length >= 3 && !first)) return false;
-  passerQueue[first ? 'unshift' : 'push']({ color: color || '#ffb347', animal: animal || 'bear' });
+// ドアは部屋の左にあるので、走る向きを分ける。
+// ・ほかの人のペット: ドアへ向かって来るので、右から左へ
+// ・自分のペット（own が true）: ドアから出て、家の横を回って出かけるので、左から右へ。順番も、いちばん前に入れる
+function queueWindowPasser(color, animal, own) {
+  if (!windowSky || !windowSky.material.map || typeof WINDOW_VIEW === 'undefined' || (passerQueue.length >= 3 && !own)) return false;
+  passerQueue[own ? 'unshift' : 'push']({ color: color || '#ffb347', animal: animal || 'bear', dir: own ? 1 : -1 });
   return true;
 }
 
@@ -3939,14 +3714,14 @@ function startWindowPasser(next) {
     passerGL = { renderer, scene, camera, amb, sun };
   }
   const g = buildVisitorPet(next.color, next.animal);
-  g.rotation.y = -1.0; // 左へ向かって歩く（顔が見えるよう、少し こちらを向く）
+  g.rotation.y = next.dir * 1.0; // 進む方（1 = 右 / -1 = 左）を向く（顔が見えるよう、少し こちらを向く）
   if (g.userData.letter) { // 手紙を こちらへ向けて、遠くからでも見える大きさにする
-    g.userData.letter.rotation.y = 0.9;
+    g.userData.letter.rotation.y = next.dir * -0.9;
     g.userData.letter.scale.setScalar(0.85);
     g.userData.letter.position.y = 0.45;
   }
   passerGL.scene.add(g);
-  passer = { group: g, t: 0 };
+  passer = { group: g, t: 0, dir: next.dir };
   WINDOW_VIEW.layer = drawWindowPasser;
 }
 
@@ -3980,7 +3755,8 @@ function updateWindowPasser(dt) {
 function drawWindowPasser(ctx, W, H) {
   if (!passer || !passerGL) return;
   const k = passer.t / PASSER_SEC;
-  const x = W + 10 - k * (W + PASSER_SIZE + 20); // 右の外から、左の外へ
+  const way = k * (W + PASSER_SIZE + 20);
+  const x = passer.dir > 0 ? way - PASSER_SIZE - 10 : W + 10 - way; // 自分のペットは 左の外から右の外へ、ほかの人のペットは 右の外から左の外へ
   const feet = H * 0.95;                          // 足もとの高さ（窓の下の ふちの近く）
   ctx.fillStyle = 'rgba(40,50,80,0.16)';          // 足もとの かげ
   ctx.beginPath(); ctx.ellipse(x + PASSER_SIZE / 2, feet, PASSER_SIZE * 0.2, PASSER_SIZE * 0.045, 0, 0, Math.PI * 2); ctx.fill();

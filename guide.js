@@ -7,7 +7,9 @@
 
 const GUIDE_UID = 'guide';
 const GUIDE_NAME = 'あんないやくの ハコブ';
-const GUIDE_COLOR = '#d94f3d';       // 部屋を作るときに選べる色とは ちがう色にする
+// 案内役は、自分のペットとは ちがう どうぶつ・ちがう色で来る（「ほかの だれかのペットが来た」と、見て分かるように）
+const GUIDE_ANIMALS = { bear: 'cat', cat: 'dog', dog: 'bear' };
+const GUIDE_COLORS = ['#3d9fd6', '#e8437e', '#33a95e', '#8a5fdc', '#ffb347']; // この中から、自分のペットの色と いちばん はなれた色を選ぶ
 const GUIDE_FIRST_MS = 4500;         // 自分のペットが 部屋に入って落ち着くまで待つ
 const GUIDE_FORCE = /[?&]guide=1(&|$)/.test(location.search);      // 確かめ用: 案内役が もう一度来る
 const GUIDE_SHOW_LOG = /[?&]guide=log(&|$)/.test(location.search); // 確かめ用: どこまで進んだかの記録を見る
@@ -64,21 +66,34 @@ function initGuide() {
   if (arrived && dayDiff(arrived, Date.now()) > 0) guideLog('again');
   if (localStorage.getItem('postpet_guide') === 'wait') setTimeout(startGuide, GUIDE_FIRST_MS);
 }
+// 色あい（0〜360度の 色の輪の位置）
+function hueOf(hex) {
+  const n = parseInt(String(hex || '').replace('#', ''), 16) || 0;
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255, max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  if (!d) return 30; // 灰色・白・黒のときは、だいだい色のつもりで（反対の青が選ばれる）
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+function guideLook() {
+  const cfg = guideSetup(), mine = hueOf(cfg.color);
+  const gap = (hex) => { const d = Math.abs(hueOf(hex) - mine); return Math.min(d, 360 - d); };
+  return { animal: GUIDE_ANIMALS[cfg.animal] || 'cat', color: GUIDE_COLORS.slice().sort((a, b) => gap(b) - gap(a))[0] };
+}
 function startGuide() {
   if (document.hidden) { setTimeout(startGuide, 1000); return; }
   // もう ほかの人のペットが来ていたら、案内はいらない（本物の一通のほうがよい）
   if (!GUIDE_FORCE && (visitsStarted || visitQueue.length)) { localStorage.setItem('postpet_guide', 'done'); return; }
-  const animal = guideSetup().animal === 'dog' ? 'bear' : 'dog'; // 自分のペットとは ちがう どうぶつ
-  const passing = typeof queueWindowPasser === 'function' && queueWindowPasser(GUIDE_COLOR, animal);
+  const look = guideLook();
+  const passing = typeof queueWindowPasser === 'function' && queueWindowPasser(look.color, look.animal);
   if (passing) showToast('あれ？ まどの そとに だれか いるよ');
-  setTimeout(() => guideArrive(animal), passing ? PASSER_SEC * 1000 : 0);
+  setTimeout(() => guideArrive(look), passing ? PASSER_SEC * 1000 : 0);
 }
-function guideArrive(animal) {
+function guideArrive(look) {
   const cfg = guideSetup();
   const now = new Date();
   const mail = {
     id: 'guide_' + now.getTime(),
-    from: GUIDE_UID, fromPetName: GUIDE_NAME, fromPetColor: GUIDE_COLOR, fromPetAnimal: animal, fromOwnerName: '',
+    from: GUIDE_UID, fromPetName: GUIDE_NAME, fromPetColor: look.color, fromPetAnimal: look.animal, fromOwnerName: '',
     subject: 'はじめまして！',
     body: (cfg.ownerName ? cfg.ownerName + 'さんへ\n\n' : '')
       + 'はじめまして。あんないやくの ハコブだよ。こうやって、ペットが てがみを もって、あいての おへやまで いくんだ。\n\n'
@@ -88,8 +103,8 @@ function guideArrive(animal) {
   };
   localStorage.setItem('postpet_guide', 'done');
   guideLog('arrive');
+  queueVisit(mail.id, mail, false); // 先に「ハコブが持って来る途中」にしておく（渡すまで、部屋の封筒のボタンを出さないため）
   addLetter(mail);
-  queueVisit(mail.id, mail, false);
   showToast('📬 ' + GUIDE_NAME + 'が てがみを とどけにきたよ！');
   if (typeof SFX !== 'undefined') SFX.play('mail');
 }

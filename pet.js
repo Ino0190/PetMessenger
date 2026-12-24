@@ -401,8 +401,8 @@ function petAction(action) {
     case 'bath':
       PET.clean = Math.min(100, PET.clean + 30);
       PET.happy = Math.min(100, PET.happy + 5);
-      PET.reaction = '✨';
-      PET.reactionTimer = 1.7;
+      PET.reaction = '🛁';
+      PET.reactionTimer = 0.6; // 画面が閉じる前に消す
       if (typeof showBath3D === 'function') showBath3D();
       showToast('おふろに はいるよ！');
       noteEvent('bath');

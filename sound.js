@@ -7,7 +7,7 @@
 //   step                 … room.js animate（歩いているとき、脚の振りが切り返すたび）
 //   sit / lie / sleep    … room.js animate（しぐさが切り替わった瞬間）
 //   doorOpen / doorClose … room.js animateDoor
-//   splash / shower / bubble … room.js petEnterBath, startBubbles
+//   splash / shower / bubble … bath_room.js showBath3D
 //   pop / munch          … room.js showSnack3D
 //   mail                 … mail.js（メールが届いたとき）
 

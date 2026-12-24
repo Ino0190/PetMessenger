@@ -61,6 +61,20 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   background: rgba(20,20,40,0.85); color: #fff; font-size: 18px; line-height: 1; cursor: pointer;
 }
 
+/* 読んでいない手紙があるときに出す 封筒のボタン（音のボタンのすぐ下。高さは room.js の placeZoomBtn が合わせる） */
+.letter-btn {
+  position: absolute; right: 12px; top: 116px; z-index: 11; display: none; align-items: center; justify-content: center;
+  width: 44px; height: 44px; border-radius: 50%; border: 2px solid #fff; padding: 0;
+  background: #ec4899; font-size: 22px; line-height: 1; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+}
+.letter-btn.show { display: flex; }
+.letter-btn.arrive { animation: letterArrive 0.5s ease-in-out 3; }
+@keyframes letterArrive { 30% { transform: translateY(-7px) rotate(-8deg); } 60% { transform: translateY(0) rotate(6deg); } }
+.letter-btn .count {
+  position: absolute; top: -7px; right: -7px; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 11px;
+  background: #fff; color: #be185d; font-size: 13px; font-weight: 700; line-height: 21px; text-align: center; font-family: inherit;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+}
 /* メールを届けに来たペットの札（上の帯のすぐ下・左。高さは room.js の measureReactionArea が合わせる） */
 .visitor-card {
   position: absolute; left: 12px; top: 68px; z-index: 10; display: none;
@@ -69,6 +83,8 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   padding: 8px 10px 8px 14px; font-size: 16px; font-weight: 600;
 }
 .visitor-card.show { display: flex; }
+/* おふろの部屋を見ている間は、部屋の札と「もどる」を かくす */
+.room-area.in-bath .visitor-card, .room-area.in-bath .zoom-btn { visibility: hidden; }
 /* 名前が長くて折れるときは、言葉の切れ目（空白）で折る */
 .visitor-card .visitor-name { word-break: keep-all; overflow-wrap: anywhere; }
 .visitor-card .visitor-btns { display: flex; gap: 6px; }
@@ -363,6 +379,8 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
     <div class="pet-talk" id="petTalk" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
     <div class="pet-talk" id="visitorTalk" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
     <button type="button" class="sound-btn" id="soundBtn" onclick="toggleSound()" aria-label="おとを けす">🔊</button>
+    <!-- 読んでいない手紙があるときだけ出す。押すと、古いものから その場で読める（mail.js の updateLetterBtn・readFromRoom） -->
+    <button type="button" class="letter-btn" id="letterBtn" onclick="readFromRoom()"><span aria-hidden="true">💌</span><span class="count" id="letterCount" aria-hidden="true"></span></button>
     <button type="button" class="zoom-btn" id="zoomBtn" onclick="zoomOut()" aria-label="もとの みえかたに もどす">🔍 もどる</button>
     <!-- メールを届けに来たペットが いる間だけ出す札（だれが来ているかと、かわいがるボタン） -->
     <div class="visitor-card" id="visitorCard">
@@ -537,6 +555,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
 <script src="room_furniture.js"></script>
 <script src="window_view.js"></script>
 <script src="room.js"></script>
+<script src="bath_room.js"></script>
 <script src="pet.js"></script>
 <script src="guide.js"></script>
 <script src="mail.js"></script>
