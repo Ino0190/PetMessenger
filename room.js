@@ -3959,6 +3959,8 @@ function buildVisitorPet(hexColor, animal) {
 }
 
 // 訪問ペットが来る演出。info は 送り主（{ uid, ownerName, petName }）。来はじめたら true を返す（ほかのペットが来ている間は false）
+// info.waiting が true のときは、留守の間に届いたメールなので、ドアからではなく、部屋の中で 手紙を持って待っているところから始める。
+// info.onLetter は、手紙を渡したときに呼ぶ
 function visitorPetArrive(petColor, petName, callback, petAnimal, info) {
   if (visitorAnimating || !scene) return false;
   visitorAnimating = true;
@@ -3978,8 +3980,9 @@ function visitorPetArrive(petColor, petName, callback, petAnimal, info) {
   // 大きさは、自分のペットと同じ（以前は 0.85倍にしていたので、並ぶと小さく見えていた）
   scene.add(visitorGroup);
 
-  // フェーズ1: ドアを開けて入ってくる
-  animateDoor(true, () => {
+  // フェーズ1: 部屋の中で待っていた か、ドアを開けて入ってくる
+  if (info && info.waiting) waitInside();
+  else animateDoor(true, () => {
     const startTime = performance.now();
     function walkIn(now) {
       const t = Math.min((now - startTime) / 1000, 1);
@@ -3997,6 +4000,21 @@ function visitorPetArrive(petColor, petName, callback, petAnimal, info) {
     }
     requestAnimationFrame(walkIn);
   });
+
+  // ドアの内側で、手紙を持って こちらを向いて待っている。気づいてもらえたので、少しはずんでから 自分のペットの所へ行く
+  function waitInside() {
+    visitorGroup.position.set(doorX + 0.45, 0, doorZ);
+    visitorGroup.rotation.y = Math.PI / 4;
+    visitorBubble = '💌';
+    visitorCareUntil = performance.now() + 2600;
+    const startTime = performance.now();
+    function hop(now) {
+      const t = (now - startTime) / 1000;
+      visitorGroup.position.y = t > 1.2 && t < 2.4 ? Math.abs(Math.sin((t - 1.2) / 1.2 * Math.PI * 3)) * 0.12 : 0;
+      if (t < 2.6) requestAnimationFrame(hop); else walkToMyPet();
+    }
+    requestAnimationFrame(hop);
+  }
 
   function walkToMyPet() {
     if (!petGroup) { finishVisit(); return; }
@@ -4091,6 +4109,7 @@ function visitorPetArrive(petColor, petName, callback, petAnimal, info) {
     // すぐには帰らず、しばらく部屋で一緒に過ごす
     // （animate()内で自分のペットに付いて歩く・一緒におやつ・ボール追いかけ）
     visitorStaying = true;
+    if (info && typeof info.onLetter === 'function') info.onLetter(); // 手紙を渡した
     petTalk = null;
     petTalkWait = 4; // 最初の おしゃべり は、いっしょに座ってから（座らない回は 4秒後）
     showVisitorCard(); // だれが来ているかと、なでる・おやつ のボタンを出す
@@ -4126,7 +4145,14 @@ function visitorPetArrive(petColor, petName, callback, petAnimal, info) {
       hideVisitorCard();
       if (visitorGroup) visitorLeave();
     };
-    stayTimers.push(setTimeout(leave, 60000));
+    // 次のペットが外で待っているときは、早めに帰って、場所をゆずる（25秒から先は、1秒ごとに見る）
+    const stayStart = performance.now();
+    const checkLeave = () => {
+      const stayed = performance.now() - stayStart;
+      if (stayed >= 60000 || (typeof visitsWaiting === 'function' && visitsWaiting() > 0)) { leave(); return; }
+      stayTimers.push(setTimeout(checkLeave, 1000));
+    };
+    stayTimers.push(setTimeout(checkLeave, 25000));
   }
 
   function visitorLeave() {

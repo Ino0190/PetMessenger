@@ -95,6 +95,43 @@ const DIARY_GROUPS = [
 ];
 const DIARY_WAIT_MS = 10 * 60 * 1000; // 出来事が、これだけ たまったままなら、日記に書く
 
+// ペットからの手紙。日記と同じ出来事の中から、いちばん伝えたいことを 1つだけ選んで、かいぬしに あてて書く
+// （以前は、決まった文から くじで選んで 平均5分に1通 送っていたので、していないことも書き、人からのメールを埋もれさせていた）。
+// 1日に1通まで。書くことが無い日は 送らない。文の印は DIARY_LINES と同じで、{day} は「きょう」「きのう」「このあいだ」、{n} は日数。
+const LETTER_LINES = {
+  careGotPet: '{day}、{who}に なでなで してもらった{e}。とっても うれしかった{e}。また おつかいに いきたい{e}。',
+  careGotSnack: '{day}、{who}に おやつを もらった{e}。おいしかった{e}。{who}に おれいの おてがみを かいてほしい{e}。とどけるのは まかせてね。',
+  visitor: '{day}、{who}が あそびに きてくれた{e}。いっしょに いられて うれしかった{e}。つぎは こっちから いきたい{e}。',
+  careGavePet: '{day}、あそびに きた {pet}を なでて あげてたでしょ。ちゃんと みてた{e}。{me}のことも、なでてほしい{e}。',
+  careGaveSnack: '{day}、あそびに きた {pet}に おやつを あげてたでしょ。やさしいなって おもった{e}。{me}も ほしかった{e}。',
+  deliver: '{day}、{who}の おへやまで おてがみを とどけに いった{e}。ちゃんと わたせた{e}。おへんじが くると いいな。',
+  deliverAll: '{day}、みんなの おへやを まわって、おてがみを とどけた{e}。いっぱい あるいた{e}。みんな、よんでくれたかな。',
+  bottle: '{day}、ボトルメールを ながしに いった{e}。だれが ひろって くれたのかな。{me}も しらないんだ{e}。',
+  feed: '{day}の おやつ、おいしかった{e}。ありがとう。また ほしい{e}。',
+  pet: '{day}、なでなで してくれて ありがとう。きもちよかった{e}。また してほしい{e}。',
+  bath: '{day}の おふろ、きもちよかった{e}。ふわふわに なった{e}。あらってくれて ありがとう。',
+  play: '{day}、ボールで あそんでくれて ありがとう。いっぱい はしった{e}。つぎは もっと とおくに なげてね。',
+  window: '{day}、まどから そとを みた{e}。{sky}いっしょに みたかった{e}。',
+  read: '{day}、ほんだなの ほんを よんだ{e}。むずかしい じは とばした{e}。こんど、よんで きかせてね。',
+  water: '{day}、うえきに おみずを あげておいた{e}。おおきく なると いいな。',
+  bed: '{day}、ベッドで ぐっすり ねちゃった{e}。ねてる あいだに きたら、おこしてね。',
+  kotatsu: '{day}、こたつで ごろごろ した{e}。あったかかった{e}。こんど いっしょに はいろうね。',
+  rug: '{day}、カーペットの うえで ごろごろ した{e}。ふかふかで、すきな ばしょ なんだ{e}。',
+  nap: '{day}、すわったまま うとうと しちゃった{e}。ないしょに しておいてね。',
+  hungry: '{day}、おなかが すいて、ごはんの まえで まってた{e}。おやつを くれたら うれしい{e}。',
+  fishFeed: '{day}、きんぎょに えさを あげた{e}。ぱくぱく たべてて、かわいかった{e}。おせわは まかせてね。',
+  fishLook: '{day}、きんぎょを ながめてた{e}。すいすい およいでた{e}。こんど いっしょに みようね。',
+  // さみしいときの手紙。本当に そうだったときだけ書く（letterChoice が決める）
+  lonelyAway: 'さいきん、ひとりぼっちだなあって おもってた{e}。{n}にちぶりに きてくれて、うれしい{e}。きょうは いっぱい あそぼうね。',
+  lonelyFriend: 'さいきん、だれも あそびに こない{e}。ひとりぼっちだなあ。だれかに おてがみを かいてくれたら、すぐ とどけに いく{e}。',
+  lonelyDay: 'きのうは、ひとりで すごした{e}。さいきん、ひとりぼっちだなあ。きょうは ちょっとだけ、なでてほしい{e}。',
+};
+const LETTER_LONELY_DAYS = 3;                // さみしい手紙は、これだけ日をあける。だれも来ない日が これだけ続いたときも、さみしい と思う
+const LETTER_AWAY_DAYS = 2;                  // かいぬしが これだけ来なかったら、さみしい と思う
+const LETTER_SAME_DAY_MS = 15 * 60 * 1000;   // きょうの出来事を きょうの手紙に書くのは、最初の出来事から これだけたったあと
+let petAwayDays = 0;                         // 前に この画面を開いてから、何日たっていたか（applyTimeDecay が入れる）
+const petOpenedAt = Date.now();              // この画面を開いた時刻
+
 let petAnimFrame = null;
 
 function initPet() {
@@ -106,6 +143,8 @@ function initPet() {
   }
   if (!Array.isArray(PET.diary)) PET.diary = [];
   if (!Array.isArray(PET.events)) PET.events = [];       // まだ日記に書いていない出来事
+  if (!Array.isArray(PET.letterEvents)) PET.letterEvents = []; // まだ手紙に書いていない出来事
+  if (!PET.lastFriendAt) PET.lastFriendAt = Date.now();  // 最後に、ほかの人やペットとの出来事が あった時刻
   if (!Array.isArray(PET.careSeen)) PET.careSeen = [];   // もう受け取った「かわいがってもらった知らせ」の番号（mail.js が使う）
   // セットアップから名前を読み取り
   const setup = localStorage.getItem('postpet_setup');
@@ -491,6 +530,7 @@ function applyTimeDecay() {
   const lastSave = localStorage.getItem('postpet_lastSave');
   if (lastSave) {
     const elapsed = (Date.now() - parseInt(lastSave)) / 60000; // 分
+    petAwayDays = dayDiff(parseInt(lastSave), Date.now());
     PET.hunger = Math.max(0, PET.hunger - elapsed * 0.5);
     PET.clean = Math.max(0, PET.clean - elapsed * 0.3);
     PET.happy = Math.max(0, PET.happy - elapsed * 0.2);
@@ -518,8 +558,8 @@ function updateUI() {
 
 // 保存
 function savePet() {
-  const { x, y, targetX, targetY, hunger, clean, happy, diary, name, events, careSeen, fishFed } = PET; // fishFed = 金魚に えさをやった日
-  localStorage.setItem('postpet_state', JSON.stringify({ x, y, targetX, targetY, hunger, clean, happy, diary, name, events, careSeen, fishFed }));
+  const { x, y, targetX, targetY, hunger, clean, happy, diary, name, events, careSeen, fishFed, letterEvents, lastFriendAt, lastLetter, lastLonelyAt } = PET; // fishFed = 金魚に えさをやった日
+  localStorage.setItem('postpet_state', JSON.stringify({ x, y, targetX, targetY, hunger, clean, happy, diary, name, events, careSeen, fishFed, letterEvents, lastFriendAt, lastLetter, lastLonelyAt }));
   localStorage.setItem('postpet_lastSave', Date.now().toString());
 }
 
@@ -532,6 +572,7 @@ function noteEvent(kind, data) {
   const d = data || {};
   const ev = { t: Date.now(), k: kind };
   ['who', 'pet', 'sky', 'part'].forEach((f) => { if (d[f]) ev[f] = String(d[f]).slice(0, 60); });
+  noteLetterEvent(ev);
   if (PET.events.some((o) => o.k === ev.k && (o.who || '') === (ev.who || '') && (o.pet || '') === (ev.pet || ''))) return;
   PET.events.push(ev);
   if (PET.events.length > 30) PET.events.shift();
@@ -547,17 +588,91 @@ function diaryEnding() {
 
 // 出来事1つを、日記の文にする
 function diaryLine(ev, e) {
+  return fillLine(DIARY_LINES[ev.k], ev, e);
+}
+
+// 文の中の印（{who} など）を、出来事の中身に置きかえる（日記と手紙で使う）
+function fillLine(line, ev, e) {
   let sky = '';
   if (ev.k === 'window' && ev.sky) {
     const s = DIARY_SKY[ev.sky];
     sky = typeof s === 'string' ? s : (s && (s[ev.part] || s.day)) || '';
   }
-  return DIARY_LINES[ev.k]
-    .replace('{sky}', sky)
-    .replace(/\{who\}/g, ev.who || 'だれか')
-    .replace(/\{pet\}/g, ev.pet || 'おともだち')
-    .replace(/\{me\}/g, PET.name)
-    .replace(/\{e\}/g, e);
+  // 名前に $ が入っていても そのまま出るよう、置きかえる文字は関数で渡す
+  return line
+    .replace('{sky}', () => sky)
+    .replace(/\{e\}/g, () => e)
+    .replace(/\{who\}/g, () => ev.who || 'だれか')
+    .replace(/\{pet\}/g, () => ev.pet || 'おともだち')
+    .replace(/\{me\}/g, () => PET.name);
+}
+
+// ── ペットからの手紙 ──
+// 2つの時刻が、暦の上で何日はなれているか（同じ日なら 0、きのうなら 1）
+function dayDiff(from, to) {
+  const a = new Date(from), b = new Date(to);
+  return Math.round((new Date(b.getFullYear(), b.getMonth(), b.getDate()) - new Date(a.getFullYear(), a.getMonth(), a.getDate())) / 86400000);
+}
+
+// 手紙に書く候補として、出来事を残しておく。日記に書くと PET.events は空になるので、別に ためる。同じ日の 同じ出来事は 1つだけ
+function noteLetterEvent(ev) {
+  if (!LETTER_LINES[ev.k]) return;
+  if (!Array.isArray(PET.letterEvents)) PET.letterEvents = [];
+  if (DIARY_GROUPS[0].includes(ev.k)) PET.lastFriendAt = ev.t;
+  if (PET.letterEvents.some((o) => o.k === ev.k && (o.who || '') === (ev.who || '') && (o.pet || '') === (ev.pet || '') && dayDiff(o.t, ev.t) === 0)) return;
+  PET.letterEvents.push({ ...ev });
+  if (PET.letterEvents.length > 60) PET.letterEvents.shift();
+}
+
+// いま、どの手紙を書くかを決める。{ kind, ev, upTo } を返す（upTo = この時刻までの出来事は、もう手紙に書かない）。書くことが無ければ null
+function letterChoice(now) {
+  const last = PET.lastLetter;
+  if (last && dayDiff(last.t, now) <= 0) return null; // 1日に1通まで
+  const evs = Array.isArray(PET.letterEvents) ? PET.letterEvents : [];
+  const past = evs.filter((ev) => dayDiff(ev.t, now) > 0);
+  const today = evs.filter((ev) => dayDiff(ev.t, now) <= 0);
+  const inGroup = (list, g) => list.filter((ev) => DIARY_GROUPS[g].includes(ev.k));
+  // 人との出来事 → 世話をしてもらったこと → 自分でしたこと の順に選ぶ。同じ組の中では、前の手紙と ちがう出来事で、新しいもの
+  const best = (list, groups) => {
+    for (const g of groups) {
+      const c = inGroup(list, g);
+      if (c.length) return c.filter((ev) => !last || ev.k !== last.k).pop() || c[c.length - 1];
+    }
+    return null;
+  };
+  const upToPast = past.length ? past[past.length - 1].t : 0;
+  const lonelyOk = !PET.lastLonelyAt || dayDiff(PET.lastLonelyAt, now) >= LETTER_LONELY_DAYS;
+  const afterLonely = !!last && last.k.startsWith('lonely') && past.length > 0; // さみしい手紙は、書くことが あるときは 続けない
+  // 何日も来なかった かいぬしが、来てくれた（きょう もう だれかに会っていたら、さみしくない）
+  if (lonelyOk && !afterLonely && petAwayDays >= LETTER_AWAY_DAYS && dayDiff(petOpenedAt, now) === 0 && inGroup(today, 0).length === 0) return { kind: 'lonelyAway', ev: { n: petAwayDays }, upTo: 0 };
+  const talked = best(past, [0, 1]);
+  if (talked) return { kind: talked.k, ev: talked, upTo: upToPast };
+  if (lonelyOk && !afterLonely && typeof myRoom !== 'undefined' && myRoom && dayDiff(PET.lastFriendAt || now, now) >= LETTER_LONELY_DAYS) return { kind: 'lonelyFriend', ev: {}, upTo: upToPast };
+  // きのうは この部屋を開いていたのに、だれとも 何も しなかった
+  if (lonelyOk && !afterLonely && past.some((ev) => dayDiff(ev.t, now) === 1)) return { kind: 'lonelyDay', ev: {}, upTo: upToPast };
+  const alone = best(past, [2]);
+  if (alone) return { kind: alone.k, ev: alone, upTo: upToPast };
+  // きょうの出来事は、人とのことか 世話をしてもらったことだけを、しばらくたってから書く
+  const fresh = best(today, [0, 1]);
+  if (fresh && now - today[0].t >= LETTER_SAME_DAY_MS) return { kind: fresh.k, ev: fresh, upTo: now };
+  return null;
+}
+
+// 手紙を1通 書く。{ kind, text } を返す。書くことが無ければ null。書いた出来事は、候補から消す
+function writePetLetter() {
+  const now = Date.now();
+  const c = letterChoice(now);
+  if (!c) return null;
+  const days = c.ev.t ? dayDiff(c.ev.t, now) : 0;
+  const line = LETTER_LINES[c.kind]
+    .replace('{day}', days <= 0 ? 'きょう' : days === 1 ? 'きのう' : 'このあいだ')
+    .replace('{n}', String(c.ev.n || ''));
+  const text = fillLine(line, c.ev, diaryEnding());
+  PET.letterEvents = PET.letterEvents.filter((ev) => ev.t > c.upTo);
+  PET.lastLetter = { t: now, k: c.kind };
+  if (c.kind.startsWith('lonely')) PET.lastLonelyAt = now;
+  savePet();
+  return { kind: c.kind, text };
 }
 
 // たまった出来事を、日記の1回分にまとめて書く。書いたら true。
@@ -664,20 +779,18 @@ function startDelivery(to, callback) {
       const overlay = document.getElementById('deliveryOverlay');
       const text = document.getElementById('deliveryText');
       overlay.classList.add('show');
-      text.textContent = `${PET.name}が ${to}さんに メールを とどけにいっています...`;
+      const toName = to === 'みんな' || to === 'だれか' ? to : to + 'さん';
+      text.textContent = `${PET.name}が ${toName}に メールを とどけにいっています...`;
 
       PET.clean = Math.max(0, PET.clean - 10);
 
       setTimeout(() => {
-        text.textContent = `${to}さんの おうちに ついたにゃ！`;
+        text.textContent = `${toName}の おうちに ついた${diaryEnding()}！`; // 語尾は どうぶつで変える（前は クマやイヌでも「にゃ」だった）
       }, 2000);
 
       setTimeout(() => {
         text.textContent = `${PET.name}が かえってきた！`;
-        // 日記に書く出来事（あて先が「みんな」「だれか」のときは、文を変える）
-        if (to === 'みんな') noteEvent('deliverAll');
-        else if (to === 'だれか') noteEvent('bottle');
-        else noteEvent('deliver', { who: to + 'さん' });
+        // 日記に書く出来事は、本当に届いたあとに mail.js が書く
       }, 3500);
 
       setTimeout(() => {

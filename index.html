@@ -833,6 +833,8 @@ function resetPet() {
   localStorage.removeItem('postpet_setup');
   localStorage.removeItem('postpet_state');
   localStorage.removeItem('postpet_sent');
+  localStorage.removeItem('postpet_letters');
+  localStorage.removeItem('postpet_visitSeen');
   // ウェルカムメールフラグもクリア（新しいペットで再送される）
   if (myUserId) {
     localStorage.removeItem('postpet_welcomed_' + myUserId);
