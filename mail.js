@@ -65,6 +65,7 @@ async function copyRoomUrl() {
       try { copied = document.execCommand('copy'); } catch (e2) { /* ignore */ }
     }
   }
+  if (copied) guideLog('copy');
   showToast(copied ? 'URLを コピーしたよ' : 'URLを えらんだよ。コピーしてね');
 }
 
@@ -505,6 +506,7 @@ async function sendMail() {
 
       renderMailList();
       guideLog('sent');
+      if (MAIL_STORE.inbox.some((m) => m.from === recipientId && !m.care)) guideLog('reply'); // 前に手紙をくれた人へ送った
       if (typeof noteEvent === 'function') noteEvent('deliver', { who: recipientName + 'さん' });
       doneSending();
       return '📮 ' + myPetName + 'が とどけたよ！';
@@ -969,7 +971,7 @@ function updateRoomInfo(memberCount) {
         + '<div style="margin-top:4px;">🟢 いま つないでいる人: ほかに <strong id="onlineCount" style="color:rgba(255,255,255,0.8)">0</strong>人</div>'
         + '<div id="onlineList" style="margin-top:2px;max-height:92px;overflow-y:auto;"></div>'
         + '<div style="display:flex;gap:6px;margin-top:6px;">'
-        + '<input id="roomUrlBox" type="text" readonly aria-label="みんなに くばる URL" value="' + esc(roomUrl(myRoom)) + '" onfocus="this.select()"'
+        + '<input id="roomUrlBox" type="text" readonly aria-label="みんなに くばる URL" value="' + esc(roomUrl(myRoom)) + '" onfocus="this.select()" oncopy="guideLog(\'copy\')"'
         + ' style="flex:1;min-width:0;margin:0;padding:8px 10px;font-size:13px;text-align:left;">'
         + '<button type="button" onclick="copyRoomUrl()" style="' + btnStyle + 'padding:8px 12px;font-size:14px;white-space:nowrap;">コピー</button>'
         + '</div>'

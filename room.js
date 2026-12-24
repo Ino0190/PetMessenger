@@ -1382,6 +1382,7 @@ const POSE_NEUTRAL = { y: 0, rx: 0, rz: 0, aLx: 0, aLz: -0.35, aRx: 0, aRz: 0.35
 const petPose = Object.assign({}, POSE_NEUTRAL); // 今の姿勢（ゆれを足す前の値）
 const petAdd = { y: 0, rx: 0, rz: 0 };           // 一時的な動きが足す分（高さ・前後の傾き・左右の傾き）
 let petArmHold = null;       // 右うでを上げたままにする角度（ボールを持ち上げている間）
+let petCarry = '';           // 両手で手紙を持っている: pack = 封筒に入れている / walk = 持って歩いている / '' = 持っていない
 let petSpeed = 0;            // 今の歩く速さ（1秒に進む長さ）
 let petWalkAmt = 0;          // 歩いている度合い（0=止まっている 〜 1=ふつうに歩いている）。手足の振りの大きさに使う
 let petHopAmt = 0;           // 跳ねている度合い（0〜1）。跳ねる高さの大きさに使う
@@ -1718,6 +1719,11 @@ function animate(ts) {
     }
     // ボールを持ち上げている間は、右うでを上げたままにする
     if (petArmHold) { T.aRx = petArmHold.x; T.aRz = petArmHold.z; }
+    // 手紙を両手で持つ。封筒に入れている間は、手もとを見る
+    if (petCarry) {
+      T.aLx = -1.25; T.aRx = -1.25; T.aLz = 0.12; T.aRz = -0.12;
+      if (petCarry === 'pack') T.hx = 0.22;
+    }
     // 跳ねる高さは、はじめと終わりで少しずつ大きく・小さくする（途中から急に浮いたり、急に落ちたりしないように）
     petHopAmt += ((st === 'hopping' ? 1 : 0) - petHopAmt) * (1 - Math.exp(-dt * 10));
     if (petHopAmt > 0.01) O.y += Math.abs(Math.sin(bp * 1.5)) * 0.25 * petHopAmt;
@@ -1725,7 +1731,7 @@ function animate(ts) {
     // 歩いている間のゆれ: 手足を振り、1歩ごとに体が少しはずんで、左右にゆれる
     const w = petWalkAmt;
     if (w > 0.01) {
-      O.aLx += stepSin * 0.45 * w; O.aRx -= stepSin * 0.45 * w;
+      if (!petCarry) { O.aLx += stepSin * 0.45 * w; O.aRx -= stepSin * 0.45 * w; } // 手紙を持っている間は、うでを振らない
       O.lLx -= stepSin * 0.5 * w;  O.lRx += stepSin * 0.5 * w;
       O.y += Math.abs(stepSin) * 0.04 * w;
       O.rz += stepSin * 0.045 * w;
@@ -2145,6 +2151,7 @@ function resetPetPose(snap) {
   petAdd.rx = 0;
   petAdd.rz = 0;
   petArmHold = null;
+  petCarry = '';
   // ふだんは、ここではパッと戻さない。しぐさが終わると、animate が立った姿勢へ少しずつ戻す。
   // snap=true のときだけ、その場で立った姿勢にする（おふろに入る直前のように、続きの動きが立った姿勢を前提にしているとき）
   if (!snap) return;
@@ -3405,27 +3412,133 @@ function showSnackAtHand() {
   requestAnimationFrame(animateSnack);
 }
 
-// 配達3D演出: ペットがドアに歩いて出ていく
+// ===== 手紙を封筒に入れる =====
+// 封筒。正面は +z。ふた（flap）は上のふちで折れる（0 = 閉じている 〜 -π = 上へ開いている）。
+// 自分のペットが封筒に入れる所でも、届けに来たペットが持っている手紙でも、同じ封筒を使う
+const ENVELOPE_W = 0.36, ENVELOPE_H = 0.24;
+function makeEnvelope() {
+  const W = ENVELOPE_W / 2, H = ENVELOPE_H / 2;
+  const mat = (color) => new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
+  const flat = (points, color) => {
+    const shape = new THREE.Shape();
+    points.forEach(([x, y], i) => (i ? shape.lineTo(x, y) : shape.moveTo(x, y)));
+    return new THREE.Mesh(new THREE.ShapeGeometry(shape), mat(color));
+  };
+  const g = new THREE.Group();
+  g.add(flat([[-W, -H], [W, -H], [W, H], [-W, H]], 0xc97790)); // うしろの紙
+  const pocket = flat([[-W, -H], [W, -H], [W, H], [0, -H * 0.1], [-W, H]], 0xf2a0b8); // 前の紙（V字に あいている）。白いおなかの前でも見えるように、桃色にする
+  pocket.position.z = 0.014;
+  g.add(pocket);
+  const flap = new THREE.Group();
+  flap.position.set(0, H, 0.018);
+  flap.add(flat([[-W, 0], [W, 0], [0, -H * 1.2]], 0xe47a99));
+  g.add(flap);
+  // ハートのシール（ふたの先を とめる）
+  const r = 0.042, heart = new THREE.Shape();
+  heart.moveTo(0, -r);
+  heart.bezierCurveTo(-r * 1.9, r * 0.2, -r * 0.9, r * 1.5, 0, r * 0.55);
+  heart.bezierCurveTo(r * 0.9, r * 1.5, r * 1.9, r * 0.2, 0, -r);
+  const seal = new THREE.Mesh(new THREE.ShapeGeometry(heart), mat(0xc4122f));
+  seal.position.set(0, -H * 0.12, 0.026);
+  g.add(seal);
+  g.userData = { flap, seal };
+  return g;
+}
+// 便せん（文が書いてあるように、線を引いておく）
+function makeLetterPaper() {
+  const g = new THREE.Group();
+  const w = ENVELOPE_W * 0.84, h = ENVELOPE_H * 0.86;
+  g.add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })));
+  [0.82, 0.7, 0.78, 0.45].forEach((len, i) => {
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(w * len, 0.012), new THREE.MeshBasicMaterial({ color: 0x8a94ad }));
+    line.position.set(-w * (0.42 - len / 2), h * (0.3 - i * 0.2), 0.002);
+    g.add(line);
+  });
+  return g;
+}
+
+// 自分のペットが、書いた手紙を封筒に入れて、ハートのシールで とめる。できあがった封筒は、手に持ったままにする（letterMesh）。
+// 書いた文が ペットの手に渡ったことを、見て分かるようにするため。長く待たせないよう、2.4秒で終える
+const PACK_SEC = 2.4;
+const PACK_SPOT = { x: -1.0, z: 0.1 }; // ちゃぶ台のかげにならず、ドアへ行く途中の、床があいている所
 let letterMesh = null;
+function packLetter(done) {
+  const env = makeEnvelope(), { flap, seal } = env.userData;
+  const paper = makeLetterPaper();
+  env.add(paper);
+  env.position.set(0, 0.40, 0.42);
+  env.rotation.x = -0.35; // 上から見ているので、少し上へ向ける
+  env.scale.setScalar(0.001);
+  flap.rotation.x = -Math.PI * 0.95;
+  seal.visible = false;
+  petGroup.add(env);
+  letterMesh = env;
+  // その場で止まって、こちらを向く
+  PET.targetX = petGroup.position.x / 5 + 0.5;
+  PET.targetY = petGroup.position.z / 5 + 0.5;
+  petCarry = 'pack';
+  const part = (t, from, to) => { const k = clamp01((t - from) / (to - from)); return k * k * (3 - 2 * k); };
+  const t0 = performance.now();
+  let popped = false, sealed = false;
+  function step(now) {
+    if (letterMesh !== env) return; // 途中で片づけられた
+    const t = (now - t0) / 1000;
+    if (t < 0.5) petYawTarget = Math.atan2(camera.position.x - petGroup.position.x, camera.position.z - petGroup.position.z);
+    // 0.15秒〜: 封筒が ぽんと出る（ふたは開いている）
+    const open = clamp01((t - 0.15) / 0.25);
+    env.scale.setScalar(Math.max(0.001, open < 1 ? open * (1 + 0.35 * Math.sin(open * Math.PI)) : 1));
+    if (!popped && t > 0.15) { popped = true; if (typeof SFX !== 'undefined') SFX.play('pop'); }
+    // 0.3〜1.05秒: 便せんが、画面の右上（メールを書いた方）から ひらひら飛んでくる → 1.1〜1.5秒: 封筒に入る
+    const fly = part(t, 0.3, 1.05), into = part(t, 1.1, 1.5);
+    paper.visible = t > 0.3;
+    paper.position.set(1.7 * (1 - fly), 0.27 * (1 - into) + 1.0 * (1 - fly), 0.007 + 0.35 * (1 - fly));
+    paper.rotation.set(Math.sin(t * 9) * 0.5 * (1 - fly), Math.sin(t * 7) * 0.7 * (1 - fly), Math.sin(t * 8) * 0.35 * (1 - fly));
+    // 1.5〜1.75秒: ふたを閉じる → 1.8秒: ハートのシールを ぺたっ
+    flap.rotation.x = -Math.PI * 0.95 * (1 - part(t, 1.5, 1.75));
+    if (t > 1.8) {
+      seal.visible = true;
+      seal.scale.setScalar(1 + 1.6 * (1 - clamp01((t - 1.8) / 0.14)));
+      petAdd.y = Math.sin(clamp01((t - 1.92) / 0.3) * Math.PI) * 0.12; // できた、と 小さくはねる
+      if (!sealed) {
+        sealed = true;
+        PET.reaction = '💌';
+        PET.reactionTimer = 1.4;
+        if (typeof SFX !== 'undefined') SFX.play('pop');
+      }
+    }
+    if (t < PACK_SEC) { requestAnimationFrame(step); return; }
+    petAdd.y = 0;
+    env.remove(paper); // もう封筒の中で見えない
+    petCarry = 'walk';
+    done();
+  }
+  requestAnimationFrame(step);
+}
+
+// 配達3D演出: ペットが手紙を封筒に入れて、ドアに歩いて出ていく
 function deliveryWalkToDoor(callback) {
   petLeaveBedNow(); // ベッドで眠っていたら、起きてから届けに行く
-  // 手紙を持たせる
-  const letterGroup = new THREE.Group();
-  const envelope = new THREE.Mesh(
-    new THREE.BoxGeometry(0.15, 0.1, 0.02),
-    new THREE.MeshLambertMaterial({ color: 0xfff8dc })
-  );
-  letterGroup.add(envelope);
-  const seal = new THREE.Mesh(
-    new THREE.CircleGeometry(0.025, 8),
-    new THREE.MeshLambertMaterial({ color: 0xe74c3c })
-  );
-  seal.position.set(0, 0, 0.015);
-  letterGroup.add(seal);
-  letterGroup.position.set(0, 0.55, 0.25);
-  petGroup.add(letterGroup);
-  letterMesh = letterGroup;
-
+  removePetProps(); // 読んでいた本などは置く
+  goPackSpot(() => packLetter(() => walkOutWithLetter(callback)));
+}
+// 封筒に入れるところが よく見えるように、立ち上がるのを待つ。ちゃぶ台の向こうにいるときは、かげにならない所まで出てくる
+function goPackSpot(done) {
+  const p = petGroup.position, t = ROOM_L && ROOM_L.table;
+  let x = p.x, z = p.z;
+  if (t && Math.hypot(p.x - t.x, p.z - t.z) < t.keep + 0.5
+      && (p.x - t.x) * (camera.position.x - t.x) + (p.z - t.z) * (camera.position.z - t.z) < 0) {
+    x = PACK_SPOT.x; z = PACK_SPOT.z;
+  }
+  PET.targetX = x / 5 + 0.5;
+  PET.targetY = z / 5 + 0.5;
+  const begun = performance.now();
+  const timer = setInterval(() => {
+    const up = Math.abs(petPose.rx) + Math.abs(petPose.rz) + Math.abs(petPose.lLx) * 0.5 < 0.25;
+    const there = Math.hypot(p.x - x, p.z - z) < 0.12;
+    if ((up && there) || performance.now() - begun > 2500) { clearInterval(timer); done(); }
+  }, 50);
+}
+function walkOutWithLetter(callback) {
   // ドアの位置（左の壁、z=0.5）
   const doorX = -ROOM_SIZE / 2 + 0.3;
   const doorZ = 0.5;
@@ -3457,6 +3570,7 @@ function deliveryWalkToDoor(callback) {
             petGroup.visible = false;
             petGroup.position.x = startX;
             if (letterMesh) { petGroup.remove(letterMesh); letterMesh = null; }
+            petCarry = '';
             animateDoor(false, () => {
               if (callback) callback();
             });
@@ -3826,7 +3940,11 @@ function startWindowPasser(next) {
   }
   const g = buildVisitorPet(next.color, next.animal);
   g.rotation.y = -1.0; // 左へ向かって歩く（顔が見えるよう、少し こちらを向く）
-  if (g.userData.letter) g.userData.letter.rotation.y = 0.9; // 手紙を こちらへ向ける
+  if (g.userData.letter) { // 手紙を こちらへ向けて、遠くからでも見える大きさにする
+    g.userData.letter.rotation.y = 0.9;
+    g.userData.letter.scale.setScalar(0.85);
+    g.userData.letter.position.y = 0.45;
+  }
   passerGL.scene.add(g);
   passer = { group: g, t: 0 };
   WINDOW_VIEW.layer = drawWindowPasser;
@@ -3870,11 +3988,8 @@ function drawWindowPasser(ctx, W, H) {
 }
 
 function makeVisitorLetter() {
-  const letter = new THREE.Group();
-  const env = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.02), new THREE.MeshLambertMaterial({ color: 0xfff8dc }));
-  letter.add(env);
-  const seal = new THREE.Mesh(new THREE.CircleGeometry(0.025, 8), new THREE.MeshLambertMaterial({ color: 0xe74c3c }));
-  seal.position.set(0, 0, 0.015); letter.add(seal);
+  const letter = makeEnvelope(); // 送り主の部屋で封をしたのと同じ封筒
+  letter.scale.setScalar(0.5);
   letter.position.set(0, 0.55, 0.25);
   return letter;
 }
@@ -3954,12 +4069,7 @@ function buildVisitorPet(hexColor, animal) {
   group.add(makeLeg(-1)); group.add(makeLeg(1));
 
   // 手紙を持たせる
-  const letter = new THREE.Group();
-  const env = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.02), new THREE.MeshLambertMaterial({ color: 0xfff8dc }));
-  letter.add(env);
-  const seal = new THREE.Mesh(new THREE.CircleGeometry(0.025, 8), new THREE.MeshLambertMaterial({ color: 0xe74c3c }));
-  seal.position.set(0, 0, 0.015); letter.add(seal);
-  letter.position.set(0, 0.55, 0.25);
+  const letter = makeVisitorLetter();
   group.add(letter);
   group.userData.letter = letter;
 

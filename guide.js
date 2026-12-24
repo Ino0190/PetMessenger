@@ -20,9 +20,12 @@ const GUIDE_STEPS = [
   ['read', '手紙を開いた'],
   ['care', '案内役のペットをかわいがった'],
   ['write', '「だれかに てがみを かく」を押した'],
+  ['copy', 'URLをコピーした'],
   ['draft', '自分の文を書きはじめた'],
   ['friend', '相手がつながった'],
   ['sent', '初めて送った'],
+  ['reply', '届いた手紙に返事を書いた'],
+  ['again', '別の日にまた開いた'],
 ];
 function readGuideLog() {
   try { return JSON.parse(localStorage.getItem('postpet_guideLog') || '{}') || {}; } catch (e) { return {}; }
@@ -38,7 +41,7 @@ function showGuideLog() {
   const after = (ms) => ms < 60000 ? Math.round(ms / 1000) + '秒後' : ms < 3600000 ? Math.floor(ms / 60000) + '分' + Math.round(ms % 60000 / 1000) + '秒後' : new Date(log.arrive + ms).toLocaleString('ja-JP');
   document.querySelector('.diary-card h3').textContent = '最初の一通の記録';
   document.getElementById('diaryContent').innerHTML = GUIDE_STEPS.map(([step, label]) => {
-    const when = !log[step] ? 'まだ' : step === 'arrive' ? new Date(log.arrive).toLocaleTimeString('ja-JP') : after(log[step] - log.arrive);
+    const when = !log[step] ? 'まだ' : step === 'arrive' ? new Date(log.arrive).toLocaleString('ja-JP') : after(log[step] - log.arrive);
     return '<p style="display:flex;justify-content:space-between;gap:12px;font-size:15px;' + (log[step] ? '' : 'opacity:0.45;') + '"><span>' + esc(label) + '</span><span style="white-space:nowrap">' + esc(when) + '</span></p>';
   }).join('');
   document.getElementById('diaryOverlay').classList.add('show');
@@ -55,8 +58,10 @@ function reserveGuide() {
 }
 // 画面の用意ができたあとに呼ぶ
 function initGuide() {
-  if (GUIDE_SHOW_LOG) { showGuideLog(); return; }
+  if (GUIDE_SHOW_LOG) { showGuideLog(); return; } // 記録を見るために開いたときは、「また開いた」に数えない
   if (GUIDE_FORCE) reserveGuide();
+  const arrived = readGuideLog().arrive;
+  if (arrived && dayDiff(arrived, Date.now()) > 0) guideLog('again');
   if (localStorage.getItem('postpet_guide') === 'wait') setTimeout(startGuide, GUIDE_FIRST_MS);
 }
 function startGuide() {
