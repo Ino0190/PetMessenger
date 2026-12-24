@@ -3793,7 +3793,7 @@ function updatePetTalk(dt) {
 // ===== 窓の外を通る、ほかの人のペット =====
 // 同じURLの だれかが メールを届けに出ると（mail.js が知らせる）、そのペットが 手紙を持って、窓の外を 右から左へ 小走りで通る。
 // ペットは、部屋のペットと同じ形を 小さな別の絵（passerGL）に描いて、窓の景色（window_view.js）の中に かさねる。
-// 自分あてのメールなら、通りすぎた あとに ドアから入ってくる（届け先には、出てから 5秒後に着く）
+// 自分あてのメールなら、通りすぎた あとに ドアから入ってくる（届け先には、出てから 4秒後に着く。pet.js の DELIVER_ARRIVE_MS）
 const PASSER_SEC = 3.8;      // 窓を通り抜けるのに かかる秒
 const PASSER_PX = 256;       // ペットを描く絵の大きさ（たて・よこ）
 const PASSER_SIZE = 215;     // 景色の絵（512×366）の中での、その絵の大きさ
@@ -3801,9 +3801,10 @@ let passerQueue = [];        // これから通るペット { color, animal }（
 let passer = null;           // いま通っているペット { group, t }
 let passerGL = null;         // ペットを描く道具 { renderer, scene, camera, amb, sun }
 
-function queueWindowPasser(color, animal) {
-  if (!windowSky || !windowSky.material.map || typeof WINDOW_VIEW === 'undefined' || passerQueue.length >= 3) return false;
-  passerQueue.push({ color: color || '#ffb347', animal: animal || 'bear' });
+// first が true のとき（自分のペットが出かけたとき）は、順番のいちばん前に入れる
+function queueWindowPasser(color, animal, first) {
+  if (!windowSky || !windowSky.material.map || typeof WINDOW_VIEW === 'undefined' || (passerQueue.length >= 3 && !first)) return false;
+  passerQueue[first ? 'unshift' : 'push']({ color: color || '#ffb347', animal: animal || 'bear' });
   return true;
 }
 

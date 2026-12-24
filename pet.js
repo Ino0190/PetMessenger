@@ -761,8 +761,14 @@ function closeDiary() {
   document.getElementById('diaryOverlay').classList.remove('show');
 }
 
-// 配達アニメーション
-function startDelivery(to, callback) {
+// 配達。自分のペットが ドアから出て、窓の外を走って届けに行き、帰ってくる。
+// 前は、出ている間の5秒ほど 画面全体を暗くしていたので、いちばん見せたい所が見えず、待つ間に何もできなかった。
+// deliver は、本当に届ける処理（mail.js）。届いたら 知らせの文、届かなかったら null を返す
+const DELIVER_ARRIVE_MS = 4000; // 部屋を出てから、相手に届けるまで。相手の部屋では、窓の外を通りすぎてから ドアに着く（room.js の PASSER_SEC）
+const DELIVER_LIMIT_MS = 6000;  // 通信がおそいとき、これだけ待ったら いったん帰ってくる
+function startDelivery(to, deliver) {
+  if (typeof playMode !== 'undefined' && playMode) exitPlayMode();
+  if (pettingMode) exitPettingMode();
   // 寝ていたら起こす
   if (PET.state === 'sleep' || PET.state === 'lyingOnRug' || PET.state === 'sitting') {
     wakeUpPet();
@@ -770,45 +776,49 @@ function startDelivery(to, callback) {
   PET.delivering = true;
   PET.state = 'wander';
 
+  const setup = JSON.parse(localStorage.getItem('postpet_setup') || '{}');
+  const note = document.getElementById('deliveryNote');
+  const text = document.getElementById('deliveryText');
+  const toName = to === 'みんな' || to === 'だれか' ? to : to + 'さん';
+  document.getElementById('deliveryEmoji').textContent = setup.animal === 'cat' ? '🐱' : setup.animal === 'dog' ? '🐶' : '🐻';
+  text.textContent = `${toName}へ とどけに いってくる${diaryEnding()}！`;
+  note.classList.add('show');
+  mobileShowRoom(document.querySelector('.mobile-nav button')); // スマホでは、出かけるところが見えるように 部屋の画面にする
+
   // 3D演出: ドアに歩いて出ていく
-  if (typeof deliveryWalkToDoor === 'function') {
-    deliveryWalkToDoor(() => {
-      // 部屋を出たことを、同じURLの人に知らせる（その人たちの窓の外を、このペットが通る。mail.js の markPetOut）
-      if (typeof markPetOut === 'function') markPetOut();
-      // 出ていった後にオーバーレイ表示
-      const overlay = document.getElementById('deliveryOverlay');
-      const text = document.getElementById('deliveryText');
-      overlay.classList.add('show');
-      const toName = to === 'みんな' || to === 'だれか' ? to : to + 'さん';
-      text.textContent = `${PET.name}が ${toName}に メールを とどけにいっています...`;
+  deliveryWalkToDoor(async () => {
+    // 部屋を出たことを、同じURLの人に知らせる（その人たちの窓の外を、このペットが通る。mail.js の markPetOut）
+    if (typeof markPetOut === 'function') markPetOut();
+    queueWindowPasser(setup.color, setup.animal, true); // 自分の部屋の窓からも、走っていくところが見える
+    text.textContent = `いま、${toName}の ところへ むかっているよ`;
+    PET.clean = Math.max(0, PET.clean - 10);
+    await waitMs(DELIVER_ARRIVE_MS);
 
-      PET.clean = Math.max(0, PET.clean - 10);
-
-      setTimeout(() => {
-        text.textContent = `${toName}の おうちに ついた${diaryEnding()}！`; // 語尾は どうぶつで変える（前は クマやイヌでも「にゃ」だった）
-      }, 2000);
-
-      setTimeout(() => {
-        text.textContent = `${PET.name}が かえってきた！`;
-        // 日記に書く出来事は、本当に届いたあとに mail.js が書く
-      }, 3500);
-
-      setTimeout(() => {
-        overlay.classList.remove('show');
-        PET.delivering = false;
-        PET.state = 'idle';
-        // 3D演出: ドアから帰ってくる
-        if (typeof deliveryReturn === 'function') deliveryReturn();
-        PET.reaction = '📬';
-        PET.reactionTimer = 2;
-        PET.happy = Math.min(100, PET.happy + 10);
-        updateUI();
-        savePet();
-        if (callback) callback();
-      }, 5000);
+    let back = false; // もう帰ってきたか
+    const job = deliver().then((msg) => {
+      if (back && msg) showToast(msg); // 帰ってきたあとで、やっと届いた
+      return msg;
     });
-  }
+    const msg = await Promise.race([job, waitMs(DELIVER_LIMIT_MS)]);
+    if (msg) text.textContent = `${toName}に わたせた${diaryEnding()}！`;
+    await waitMs(1000);
+
+    back = true;
+    note.classList.remove('show');
+    PET.delivering = false;
+    PET.state = 'idle';
+    // 3D演出: ドアから帰ってくる
+    deliveryReturn();
+    PET.reaction = msg ? '📬' : '😢';
+    PET.reactionTimer = 2;
+    if (msg) PET.happy = Math.min(100, PET.happy + 10);
+    updateUI();
+    savePet();
+    if (msg) showToast(msg);
+    else if (msg === undefined) showToast('📡 つうしんが おそいみたい。とどいたら しらせるね');
+  });
 }
+function waitMs(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
 // なでなでモード
 let pettingMode = false;
@@ -971,7 +981,7 @@ function placeToast(t) {
   const nav = document.getElementById('mobileNav'), mail = document.querySelector('.mail-panel');
   let top = nav && nav.getClientRects().length ? nav.getBoundingClientRect().top : window.innerHeight;
   if (!(mail && mail.classList.contains('mobile-show'))) {
-    ['.actions', '#playBanner', '#pettingBanner'].forEach((sel) => {
+    ['.actions', '#playBanner', '#pettingBanner', '#deliveryNote'].forEach((sel) => {
       const el = document.querySelector(sel);
       if (el && el.getClientRects().length) top = Math.min(top, el.getBoundingClientRect().top);
     });

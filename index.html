@@ -218,16 +218,10 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   font-size: 18px; line-height: 1; cursor: pointer; color: #8a7a6a; /* まわり 10px も 押せる所にしてある */
 }
 
-/* 配達アニメーション */
-.delivery-overlay {
-  position: fixed; inset: 0; background: rgba(26,26,46,0.95);
-  display: none; align-items: center; justify-content: center; z-index: 90;
-  flex-direction: column; gap: 16px;
-}
-.delivery-overlay.show { display: flex; }
-.delivery-text { color: #fff; font-size: 22px; }
-.delivery-pet { font-size: 64px; animation: bounce 0.6s infinite alternate; }
-@keyframes bounce { from { transform: translateY(0); } to { transform: translateY(-12px); } }
+/* 配達の知らせ（下のボタンのすぐ上）。部屋は暗くしないので、窓の外を走っていくところが見える */
+.mode-banner.mode-delivery { background: rgba(20,20,40,0.88); }
+.mode-banner.mode-delivery .ico { animation: bounce 0.4s infinite alternate; }
+@keyframes bounce { from { transform: translateY(0); } to { transform: translateY(-4px); } }
 
 /* 通知トースト。パソコンでは 右上（メールの欄の上）に出す。幅は メールの欄に収めて、部屋の上の帯に かぶらないようにする。
    見えていない間も 場所は取っているので、下にあるボタンを押せるように、押す動きは受け取らない */
@@ -392,6 +386,11 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
       <span id="playBannerText">床をクリックしてボールを投げよう！</span>
       <button type="button" onclick="exitPlayMode()">やめる</button>
     </div>
+    <!-- 自分のペットが 届けに行っている間だけ出す知らせ。文は pet.js の startDelivery が入れる -->
+    <div class="mode-banner mode-delivery" id="deliveryNote" role="status">
+      <span class="ico" id="deliveryEmoji" aria-hidden="true">🐻</span>
+      <span id="deliveryText"></span>
+    </div>
     <div class="mode-banner mode-petting" id="pettingBanner">
       <span class="ico" aria-hidden="true">🤚</span>
       <span id="pettingBannerText">なでなでしてね！</span>
@@ -437,12 +436,6 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
     <h3>📔 ミハルのひみつにっき</h3>
     <div id="diaryContent"></div>
   </div>
-</div>
-
-<!-- 配達アニメーション -->
-<div class="delivery-overlay" id="deliveryOverlay">
-  <div class="delivery-pet" id="deliveryEmoji">🧸</div>
-  <div class="delivery-text" id="deliveryText">モモがメールをとどけにいっています...</div>
 </div>
 
 <!-- モバイルナビバー -->
@@ -846,6 +839,7 @@ function resetPet() {
   localStorage.removeItem('postpet_letters');
   localStorage.removeItem('postpet_visitSeen');
   localStorage.removeItem('postpet_draft');
+  localStorage.removeItem('postpet_sending');
   if (myUserId) {
     // Firestoreの受信メールも全削除
     db.collection('users').doc(myUserId).collection('inbox').get().then(snapshot => {

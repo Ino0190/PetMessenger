@@ -103,9 +103,11 @@ function writeToSomeone() {
 }
 // URLを作って移ってきたときに、続きから書けるようにする（mail.js の updateRoomInfo が、URLの欄を出したあとに呼ぶ）
 function resumeWriting() {
-  if (localStorage.getItem('postpet_writeNext') !== '1') return;
+  const next = localStorage.getItem('postpet_writeNext');
+  if (!next) return;
   localStorage.removeItem('postpet_writeNext');
-  openCompose();
+  if (next === '1') { openCompose(); return; }
+  try { startReply(JSON.parse(next)); } catch (e) { openCompose(); } // 返事を書くために移ってきたとき（mail.js の replyToOpened）
 }
 // メールを書く欄を出す。相手が1人だけなら、あて先に入れておく
 function openCompose() {

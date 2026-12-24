@@ -91,6 +91,14 @@ let inboxInitialized = false; // 初回ロード完了フラグ
 // （だれか1人が書くたびに、同じURLの全員が1回読む）。3分ごとなら、16人で1時間に約5,000回。
 const PRESENCE_BEAT_MS = 3 * 60 * 1000;
 const PRESENCE_ALIVE_MS = 7 * 60 * 1000;
+// これだけ長く開いていない人は、あて先と「みんなに おくる」から外す（同じURLを使い続けると、来なくなった人が たまっていくため）。
+// 登録は消さないので、その人が また開けば、一覧に戻る
+const MEMBER_MS = 14 * 24 * 60 * 60 * 1000;
+function lastSeenOf(data) {
+  const ls = data.lastSeen;
+  return ls && typeof ls.toMillis === 'function' ? ls.toMillis() : (typeof ls === 'number' ? ls : 0);
+}
+function isMember(data) { return Date.now() - lastSeenOf(data) < MEMBER_MS; }
 let roomUsers = [];          // 同じURLの人（自分を除く）: { id, petName, ownerName, petAnimal, petColor, lastSeenMs, online }
 // ── 窓の外を通るペット ──
 // メールを届けに出たとき、自分の登録（users/{自分}）の outAt に その時刻を書く（markPetOut）。だれに届けに行ったかは書かない。
@@ -275,6 +283,7 @@ async function initMail() {
 
     // 自分のIDを表示（友達に教える用）
     renderMyId();
+    recoverSending();
     // ユーザーリストを取得してプルダウンに表示
     loadUserList();
     // 「いま つないでいる」ことを、決まった間隔で知らせはじめる
@@ -412,6 +421,11 @@ async function sendMail() {
   const recipientId = toEl.value;
   const body = bodyEl.value.trim().slice(0, 500);
 
+  if (sendingMail) return; // 続けて2回押したとき
+  // 出かけている間も、次の文を書いておける。頼めるのは、帰ってきてから（書いた文は消さない）
+  if (typeof PET !== 'undefined' && PET.delivering) { showToast(PET.name + 'は おでかけちゅう だよ。かえってきたら おねがいしてね'); return; }
+  if (typeof bathGroup !== 'undefined' && bathGroup) { showToast(PET.name + 'は おふろちゅう だよ。あがったら おねがいしてね'); return; }
+
   if (!recipientId) { showToast('あて先を えらんでね'); return; }
   if (!body) { showToast('メッセージを かいてね'); return; }
 
@@ -428,7 +442,10 @@ async function sendMail() {
 
   // 「みんなに送る」の場合。送れなかったときは、書いた文を消さない
   if (recipientId === '__all__') {
-    if (await sendMailToAll(body)) {
+    sendingMail = true;
+    const started = await sendMailToAll(body);
+    sendingMail = false;
+    if (started) {
       toEl.selectedIndex = 0;
       setDraft('');
     }
@@ -446,12 +463,14 @@ async function sendMail() {
 
   // 相手の情報を取得
   let recipientName = recipientId;
+  sendingMail = true;
   try {
     const recipientDoc = await db.collection('users').doc(recipientId).get();
     if (recipientDoc.exists) {
       recipientName = recipientDoc.data().petName || recipientId;
     }
   } catch (e) { /* ignore */ }
+  sendingMail = false;
 
   const mailData = {
     from: myUserId,
@@ -470,6 +489,7 @@ async function sendMail() {
   };
 
   // 配達アニメーション
+  keepSending(recipientId, body);
   startDelivery(recipientName, async () => {
     try {
       // 相手のinboxに書き込み
@@ -486,10 +506,12 @@ async function sendMail() {
       renderMailList();
       guideLog('sent');
       if (typeof noteEvent === 'function') noteEvent('deliver', { who: recipientName + 'さん' });
-      showToast('📮 ' + myPetName + 'が とどけたよ！');
+      doneSending();
+      return '📮 ' + myPetName + 'が とどけたよ！';
     } catch (err) {
       console.error('送信エラー:', err);
       restoreDraft(recipientId, body);
+      return null;
     }
   });
 
@@ -497,9 +519,23 @@ async function sendMail() {
   setDraft('');
 }
 
+let sendingMail = false; // 送る用意をしている間（続けて2回押しても、1回だけ送る）
+
+// 届け終わるまでは、送っている文を ブラウザの中に残しておく。途中で画面を閉じたときは、次に開いたときに 書く欄へ戻す
+function keepSending(to, body) { localStorage.setItem('postpet_sending', JSON.stringify({ to, body })); }
+function doneSending() { localStorage.removeItem('postpet_sending'); }
+function recoverSending() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem('postpet_sending') || 'null'); } catch (e) { /* こわれていたら捨てる */ }
+  if (s && s.body) restoreDraft(s.to, String(s.body), 'とどける とちゅうで とじたみたい。かいた文は もどしたよ');
+  else doneSending();
+}
+
 // 書きかけの文は、開き直しても消えないように、ブラウザの中に残す（URLを作って画面が変わるときや、相手が開くのを待つ間のため）
 function setDraft(text) {
-  document.getElementById('mailBody').value = text;
+  const bodyEl = document.getElementById('mailBody');
+  bodyEl.value = text;
+  if (!text) bodyEl.placeholder = MAIL_HINT;
   saveDraft();
 }
 function saveDraft() {
@@ -512,7 +548,8 @@ document.getElementById('mailBody').addEventListener('input', () => { saveDraft(
 
 // 送れなかったとき、書いた文を メッセージの欄に戻す（前は、送信に失敗すると 書いた文が消えていた）。
 // もう次の文を書きはじめていたら、その前に入れる（どちらの文も消さない）
-function restoreDraft(recipientId, body) {
+function restoreDraft(recipientId, body, message) {
+  doneSending();
   const toEl = document.getElementById('mailTo');
   const bodyEl = document.getElementById('mailBody');
   if (bodyEl.value.trim()) {
@@ -522,7 +559,7 @@ function restoreDraft(recipientId, body) {
     toEl.value = recipientId;
     if (toEl.selectedIndex < 0) toEl.selectedIndex = 0; // 相手が一覧から いなくなっていたとき
   }
-  showToast('⚠️ おくれなかった... かいた文は もどしたよ');
+  showToast('⚠️ ' + (message || 'おくれなかった... かいた文は もどしたよ'));
 }
 
 // 今のクラスルームで表示する受信メールだけを返す。自分のペットからの手紙（ブラウザの中）も、日付の順に まぜる。
@@ -608,6 +645,10 @@ async function openMail(tab, index) {
   const fromName = mail.care ? (myPetName || '') : (mail.fromPetName || mail.from);
   const dateStr = mail.date ? new Date(mail.date).toLocaleString('ja-JP') : '';
 
+  openedMail = mail;
+  // ほかの人から届いた手紙には、返事を書くボタンを付ける
+  const canReply = tab === 'inbox' && !mail.fromPet && !mail.care && !mail.guide && mail.from && mail.from !== myUserId;
+  const bigBtn = 'type="button" class="send-btn" style="margin-top:14px;font-size:17px;font-family:inherit"';
   const el = document.getElementById('diaryContent');
   // 色の丸は、知らせをくれたペットの色（「かわいがってもらった知らせ」は 自分のペットの色）
   const petColor = safeColor(mail.care ? myPetColor : mail.fromPetColor);
@@ -616,7 +657,8 @@ async function openMail(tab, index) {
     ${petColor ? `<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${petColor};margin-right:4px;vertical-align:middle;"></span>` : ''}
     <p style="font-size:14px;color:#a0855a;margin-bottom:10px">${esc(dateStr)}</p>
     <p style="white-space:pre-wrap;font-size:16px">${esc(mail.body)}</p>
-    ${mail.guide ? '<button type="button" class="send-btn" style="margin-top:14px;font-size:17px;font-family:inherit" onclick="writeToSomeone()">✏️ だれかに てがみを かく</button>' : ''}
+    ${mail.guide ? '<button ' + bigBtn + ' onclick="writeToSomeone()">✏️ だれかに てがみを かく</button>' : ''}
+    ${canReply ? '<button ' + bigBtn + ' onclick="replyToOpened()">✏️ へんじを かく</button>' : ''}
   `;
   if (mail.guide) guideLog('read');
   document.querySelector('.diary-card h3').textContent = mail.bottle ? '🍾 ボトルメール' : '📮 メール';
@@ -624,6 +666,45 @@ async function openMail(tab, index) {
   renderMailList();
   refreshVisitorCard(); // 札の「よむ」を「よんだよ」に変える
 }
+
+// ── 返事を書く ──
+// 手紙の下の「へんじを かく」を押すと、その人があて先に入った状態で、書く欄を出す。
+// 相手が一覧にいないとき（しばらく開いていない・ほかのURLを開いている）も、あて先に足して送れるようにする
+let openedMail = null;       // いま開いている手紙
+let replyTarget = null;      // 返事の相手 { uid, petName, ownerName, petAnimal }
+const MAIL_HINT = 'メッセージを書いてね...';
+
+function replyToOpened() {
+  const m = openedMail;
+  if (!m) return;
+  closeDiary();
+  const target = { uid: m.from, petName: m.fromPetName || '', ownerName: m.fromOwnerName || '', petAnimal: m.fromPetAnimal || '' };
+  // コードのないURLで開いているときは、手紙が書かれた部屋のURLに移ってから書く（相手には、その部屋の手紙だけが見えるため）
+  if (m.room && m.room !== myRoom) {
+    localStorage.setItem('postpet_writeNext', JSON.stringify(target));
+    location.assign(roomUrl(m.room));
+    return;
+  }
+  startReply(target);
+}
+function startReply(target) {
+  replyTarget = target;
+  addReplyOption();
+  document.getElementById('mailTo').value = target.uid;
+  document.getElementById('mailBody').placeholder = (target.ownerName ? target.ownerName + 'さん' : target.petName + 'さん') + 'への へんじを 書いてね...';
+  openCompose();
+}
+function addReplyOption() {
+  const select = document.getElementById('mailTo');
+  if (!replyTarget || [...select.options].some((o) => o.value === replyTarget.uid)) return;
+  const opt = document.createElement('option');
+  opt.value = replyTarget.uid;
+  opt.textContent = (replyTarget.petAnimal === 'cat' ? '🐱' : replyTarget.petAnimal === 'dog' ? '🐶' : '🐻') + ' ' + (replyTarget.ownerName ? replyTarget.ownerName + 'さんの' : '') + replyTarget.petName;
+  opt.style.fontSize = '18px';
+  select.appendChild(opt);
+}
+// あて先を ほかの人に変えたら、「〇〇さんへの へんじ」の案内を やめる
+document.getElementById('mailTo').addEventListener('change', () => { document.getElementById('mailBody').placeholder = MAIL_HINT; });
 
 function switchTab(tab, btn) {
   currentTab = tab;
@@ -685,9 +766,8 @@ function loadUserList() {
     snapshot.forEach((doc) => {
       if (doc.id === myUserId) return; // 自分は除外
       const data = doc.data();
-      const ls = data.lastSeen;
-      const lastSeenMs = ls && typeof ls.toMillis === 'function' ? ls.toMillis() : (typeof ls === 'number' ? ls : 0);
-      roomUsers.push({
+      const lastSeenMs = lastSeenOf(data);
+      if (isMember(data)) roomUsers.push({
         id: doc.id, petName: data.petName || '???', ownerName: data.ownerName || '',
         petAnimal: data.petAnimal || 'bear', petColor: data.petColor || '', lastSeenMs, leftFlag: data.online === false,
       });
@@ -710,11 +790,12 @@ function loadUserList() {
       opt.style.fontSize = '18px';
       select.appendChild(opt);
     });
+    addReplyOption(); // 返事の相手が一覧にいないときも、選んだままにする
     // 選択値を復元
     if (currentVal) select.value = currentVal;
 
     // クラスルーム情報を表示
-    updateRoomInfo(snapshot.size - 1); // 自分を除いた人数
+    updateRoomInfo(roomUsers.length);
     watchFirstFriend();
     renderOnlineList();
   });
@@ -839,6 +920,7 @@ function sendBottleMail(body) {
     fromPet: false,
     bottle: true,
   };
+  keepSending('__bottle__', body);
   startDelivery('だれか', async () => {
     try {
       await db.collection('users').doc(picked.id).collection('inbox').add(mailData);
@@ -849,10 +931,12 @@ function sendBottleMail(body) {
       renderMailList();
       guideLog('sent');
       if (typeof noteEvent === 'function') noteEvent('bottle');
-      showToast('🍾 ' + myPetName + 'が ボトルメールを ながしたよ！ だれかに とどくよ');
+      doneSending();
+      return '🍾 ' + myPetName + 'が ボトルメールを ながしたよ！ だれかに とどくよ';
     } catch (err) {
       console.error('ボトルメールの送信エラー:', err);
       restoreDraft('__bottle__', body);
+      return null;
     }
   });
   return true;
@@ -919,7 +1003,7 @@ async function sendMailToAll(body) {
   }
   const recipients = [];
   snapshot.forEach((doc) => {
-    if (doc.id !== myUserId) recipients.push(doc.id);
+    if (doc.id !== myUserId && isMember(doc.data())) recipients.push(doc.id);
   });
 
   if (recipients.length === 0) {
@@ -943,6 +1027,7 @@ async function sendMailToAll(body) {
   };
 
   // 配達アニメーション
+  keepSending('__all__', body);
   startDelivery('みんな', async () => {
     try {
       // 全員のinboxに書き込み
@@ -965,10 +1050,12 @@ async function sendMailToAll(body) {
       renderMailList();
       guideLog('sent');
       if (typeof noteEvent === 'function') noteEvent('deliverAll');
-      showToast('📮 ' + myPetName + 'が みんなに とどけたよ！（' + recipients.length + '人）');
+      doneSending();
+      return '📮 ' + myPetName + 'が みんなに とどけたよ！（' + recipients.length + '人）';
     } catch (err) {
       console.error('一斉送信エラー:', err);
       restoreDraft('__all__', body);
+      return null;
     }
   });
   return true;
