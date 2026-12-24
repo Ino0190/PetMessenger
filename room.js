@@ -6,6 +6,104 @@ let roomW, roomH;
 const ROOM_SIZE = 6;
 const WALL_HEIGHT = 3.5;
 
+// ===== 部屋を近くで見る（ズーム） =====
+// 部屋の中の見たい所を 2回続けて押すと、そこが画面のまん中に来るように カメラが寄る。
+// もう1回 2回続けて押すか、右上の「もどる」を押すと、もとの見え方に戻る。
+// 1回だけ押したときの動き（ペットが そこへ歩く・金魚ばちを のぞく・おとなりを なでる）は、そのまま
+const ZOOM_K = 0.42;        // 寄ったときの、見る点からカメラまでの長さ（もとの長さの何倍か）。約 2.4倍に大きく見える
+const ZOOM_SEC = 0.45;      // 寄る・戻る のに かける秒
+const TAP_PAIR_MS = 350;    // この間に もう1回 押したら「2回続けて押した」と数える
+const TAP_PAIR_PX = 28;     // 2回の場所が これより離れていたら、別々に押したと数える
+const camHome = { pos: new THREE.Vector3(), look: new THREE.Vector3() }; // もとの見え方（画面の大きさで変わる。setCamHome が決める）
+const camFrom = { pos: new THREE.Vector3(), look: new THREE.Vector3() }; // 動かしはじめたときの見え方
+const camNow = { pos: new THREE.Vector3(), look: new THREE.Vector3() };  // いまの見え方（カメラの場所と、見ている点）
+const camGoalTmp = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
+let camZoom = null;         // 寄って見ている点。null = もとの見え方
+let camT = 1;               // 動かしている途中の進み具合（1 = 止まっている）
+let lastTap = null;         // 前に押した時刻と場所
+
+function setCamHome() {
+  // スマホ（縦長）ではカメラを引いて部屋全体を映す
+  if (window.innerWidth < 768) { camera.fov = 64; camHome.pos.set(3.8, 5.5, 3.8); }
+  else { camera.fov = 44; camHome.pos.set(4.9, 4.2, 4.9); }
+  camHome.look.set(0, 0.3, 0);
+}
+// いま目ざす見え方（寄っているときは、見る向きは そのままで、見る点へ近づいた所）
+function camGoal(out) {
+  if (camZoom) {
+    out.look.copy(camZoom);
+    out.pos.copy(camHome.pos).sub(camHome.look).multiplyScalar(ZOOM_K).add(camZoom);
+  } else {
+    out.look.copy(camHome.look);
+    out.pos.copy(camHome.pos);
+  }
+  return out;
+}
+// 動かさずに、目ざす見え方にする（開いたとき・画面の大きさが変わったとき）
+function snapCamera() {
+  camGoal(camNow);
+  camT = 1;
+  camera.position.copy(camNow.pos);
+  camera.lookAt(camNow.look);
+}
+// 毎コマ: 寄る・戻る 途中なら、少しずつ動かす（ゆっくり動きはじめて、ゆっくり止まる）
+function updateCamera(dt) {
+  if (camT >= 1) return;
+  camT = Math.min(1, camT + dt / ZOOM_SEC);
+  const e = camT * camT * (3 - 2 * camT), g = camGoal(camGoalTmp);
+  camNow.pos.lerpVectors(camFrom.pos, g.pos, e);
+  camNow.look.lerpVectors(camFrom.look, g.look, e);
+  camera.position.copy(camNow.pos);
+  camera.lookAt(camNow.look);
+}
+function startCamMove() {
+  camFrom.pos.copy(camNow.pos);
+  camFrom.look.copy(camNow.look);
+  camT = 0;
+  const btn = document.getElementById('zoomBtn');
+  if (btn) btn.classList.toggle('show', !!camZoom);
+  placeZoomBtn();
+}
+// 押した所にある 部屋の中の点（床・かべ・家具・ペット。何も無ければ 床の高さの点）
+function roomPointAt(e) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+  const rc = new THREE.Raycaster();
+  rc.setFromCamera(mouse, camera);
+  const hits = rc.intersectObjects([roomGroup, petGroup, visitorGroup].filter(Boolean), true);
+  for (let i = 0; i < hits.length; i++) {
+    // 面のある形だけを見る（床板の すじ などの線は、近くを通っただけで 当たったことになるので とばす）
+    if (!hits[i].object.isMesh) continue;
+    // かくしてある部品（こたつ布団の ふくらみ など）は とばす
+    let o = hits[i].object, shown = true;
+    while (o) { if (!o.visible) { shown = false; break; } o = o.parent; }
+    if (shown) return hits[i].point;
+  }
+  const p = new THREE.Vector3();
+  return rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : new THREE.Vector3(0, 0.3, 0);
+}
+function zoomAt(e) {
+  const p = roomPointAt(e), S = ROOM_SIZE / 2 - 0.2;
+  // 見る点は 部屋の中に おさめる。床を押したときは、そこに立つペットが まん中に来るよう、少し上を見る
+  camZoom = new THREE.Vector3(Math.max(-S, Math.min(S, p.x)), Math.max(0.3, Math.min(2.3, p.y)), Math.max(-S, Math.min(S, p.z)));
+  startCamMove();
+}
+function zoomOut() {
+  if (!camZoom) return;
+  camZoom = null;
+  startCamMove();
+}
+// 部屋を押すたびに呼ぶ。2回続けて 同じ所を押したら、寄る・戻る を切り替える
+function onZoomTap(e) {
+  const now = performance.now();
+  const pair = lastTap && now - lastTap.t < TAP_PAIR_MS && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < TAP_PAIR_PX;
+  lastTap = pair ? null : { t: now, x: e.clientX, y: e.clientY };
+  if (!pair) return;
+  // ボール遊び・なでている間は、押す動きを そちらに使う
+  if (playMode || (typeof pettingMode !== 'undefined' && pettingMode)) return;
+  if (camZoom) zoomOut(); else zoomAt(e);
+}
+
 // Three.jsモジュールはCDNからimportmap経由で読み込み
 // → index.htmlの<script type="importmap">で定義
 
@@ -22,8 +120,8 @@ function initRoom() {
   // カメラ（斜め上45度から見下ろし）
   const isMobile = window.innerWidth < 768;
   camera = new THREE.PerspectiveCamera(isMobile ? 64 : 44, roomW / roomH, 0.1, 100);
-  camera.position.set(isMobile ? 3.8 : 4.9, isMobile ? 5.5 : 4.2, isMobile ? 3.8 : 4.9);
-  camera.lookAt(0, 0.3, 0);
+  setCamHome();
+  snapCamera();
 
   // レンダラー
   renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -83,6 +181,9 @@ function initRoom() {
 
   // クリック（レイキャスト）
   renderer.domElement.addEventListener('click', onRoomClick3D);
+  // 2回続けて押したら、そこへ寄って見る（スマホで、2回押したときに ページごと大きくならないようにする）
+  renderer.domElement.addEventListener('click', onZoomTap);
+  renderer.domElement.style.touchAction = 'manipulation';
 
   // アニメーションループ
   animate();
@@ -186,6 +287,7 @@ function buildRoom() {
   if (L.table) buildTable(L);
   buildBowl(L.bowl.x, L.bowl.y, L.bowl.z);
   if (L.bed) buildBed(L);
+  if (L.fish) buildFishBowl(L);
   // ちゃぶ台があるときは、ボールの置き場所を、カーペットの外（右の奥）にする
   if (L.table) BALL_HOME.set(1.6, 0.1, 0.3);
   // ボールは「遊ぶ」モード時のみ出現するため、家具としては置かない
@@ -197,6 +299,9 @@ let windowSky = null;
 function buildWindow(x, y, z, rotY) {
   // 窓の空（壁の手前に配置）
   const skyMat = new THREE.MeshBasicMaterial({ color: 0x87ceeb });
+  // 窓の外の景色（window_view.js が描く絵）を はる。絵が無いとき（?window=old など）は、今までどおり 空の色だけにする
+  const viewTex = (typeof WINDOW_VIEW !== 'undefined') ? WINDOW_VIEW.init() : null;
+  if (viewTex) { skyMat.map = viewTex; skyMat.color.setHex(0xffffff); }
   windowSky = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 1.5), skyMat);
   windowSky.position.set(x, y, z + 0.01);
   roomGroup.add(windowSky);
@@ -508,28 +613,38 @@ function furnitureGeometry(part) {
 }
 
 // 家具を1つ、データから作って部屋に置く。データが無ければ null を返す（呼ぶ側が、今までの形で作る）
-function buildFurniture(item, x, y, z) {
+// parent を渡すと、部屋ではなく その中に置く（金魚ばちの中の金魚）。
+// 部品に opacity（うすさ）があれば すけて見える材質にし、order（描く順）があれば その順に描く（金魚ばち: 水 → 金魚 → ガラス → ふち → つや）
+function buildFurniture(item, x, y, z, parent) {
   const model = furnitureModel(item);
   if (!model) return null;
   const g = new THREE.Group();
   g.userData.parts = {};
   model.parts.forEach(part => {
-    const mat = furnMatCache[part.color]
-      || (furnMatCache[part.color] = new THREE.MeshLambertMaterial({ color: parseInt(part.color.slice(1), 16) }));
+    const clear = part.opacity != null && part.opacity < 1;
+    const key = part.color + (clear ? '|' + part.opacity : part.order ? '|late' : '');
+    let mat = furnMatCache[key];
+    if (!mat) {
+      mat = furnMatCache[key] = new THREE.MeshLambertMaterial({ color: parseInt(part.color.slice(1), 16) });
+      if (clear) { mat.transparent = true; mat.opacity = part.opacity; mat.depthWrite = false; }
+      else if (part.order) mat.transparent = true; // すけない部品でも、すける部品の後に描く（金魚に 水の色が かぶらないように）
+    }
     const mesh = new THREE.Mesh(furnitureGeometry(part), mat);
     mesh.castShadow = !!part.shadow;
+    if (part.order) mesh.renderOrder = part.order;
     g.add(mesh);
     g.userData.parts[part.name] = mesh;
   });
   g.position.set(x, y, z);
-  roomGroup.add(g);
+  (parent || roomGroup).add(g);
   return g;
 }
 
 // 冬（12月・1月・2月）は、ちゃぶ台をこたつにする。
-// アドレスに ?season=winter か ?season=summer を付けると、日付に関係なく切り替えられる（確かめ用）。
+// アドレスに ?season=winter（こたつ）か ?season=spring / summer / autumn（ちゃぶ台）を付けると、日付に関係なく切り替えられる（確かめ用）。
+// 窓の外の景色（window_view.js）も、同じ指定で季節が変わる。
 function isKotatsuSeason() {
-  const m = /[?&]season=(winter|summer)/.exec(location.search);
+  const m = /[?&]season=(winter|spring|summer|autumn)/.exec(location.search);
   if (m) return m[1] === 'winter';
   const mon = new Date().getMonth(); // 0 = 1月
   return mon === 11 || mon <= 1;
@@ -541,7 +656,7 @@ let ROOM_L = null;
 let bedGroup = null;        // ベッド（かけ布団の形を切り替えるために持っておく）
 let kotatsuGroup = null;    // こたつ布団とみかん（寝転がったときの ふくらみを出すために持っておく）
 function initRoomLayout() {
-  const L = { rug: { x: 0, z: 0.5 }, table: null, kotatsu: false, seat: null, bowl: { x: -1.5, y: 0, z: 1.5 }, read: null, bed: null };
+  const L = { rug: { x: 0, z: 0.5 }, table: null, kotatsu: false, seat: null, bowl: { x: -1.5, y: 0, z: 1.5 }, read: null, bed: null, fish: null };
   if (furnitureModel('chabudai')) {
     L.rug = { x: 0.5, z: 1.4 };
     L.kotatsu = !!furnitureModel('kotatsu') && isKotatsuSeason();
@@ -552,6 +667,8 @@ function initRoomLayout() {
     const sd = L.kotatsu ? 0.80 : 0.72, bd = L.kotatsu ? 0.17 : 0.12;
     L.seat = { x: t.x - ux * sd, z: t.z - uz * sd };
     L.bowl = { x: t.x - ux * bd, y: 0.30, z: t.z - uz * bd }; // ボウルは、ちゃぶ台の上で、座る側へ少し寄せる
+    // おやつを出す所: ちゃぶ台の上で、座る側の 画面の右寄り（ボウルと みかんに重ならず、おとなりの席からも遠い）。座ったペットの 手の届く ふちの近く
+    L.snack = { x: t.x - ux * 0.165 + uz * 0.286, y: 0.30, z: t.z - uz * 0.165 - ux * 0.286 };
     // 本を読む場所: カーペットの手前側で、ちゃぶ台に沿って横になる（tx,tz = 体をのばす向き）
     L.read = { x: t.x + ux * 1.0, z: t.z + uz * 1.0, tx: uz, tz: -ux };
     // おとなりのペットの席: 自分の席から、ちゃぶ台のまわりを 80度 回った所（画面の左の手前）
@@ -576,6 +693,12 @@ function initRoomLayout() {
       side: { x: bx, z: bz + 0.78 },                         // ベッドの横（ここから跳んで入る）
       lie: { x: bx + 0.445, z: bz, y: 0.58 } };              // 横になったときの、足もとの位置と体の高さ
   }
+  if (furnitureModel('fishbowl')) {
+    // 金魚ばち: 左の壁ぎわ（ドアと本棚の間）。keep = ペットの体の中心が、これより内側へは入らない長さ
+    // spot = ペットが のぞく所（本棚の側に立つので、顔が画面のこちらから見える）
+    // vSpot = 届けに来たペットが のぞく所（ばちを はさんだ ドアの側。自分のペットの手前に立つと、画面で重なって かくしてしまう）
+    L.fish = { x: -2.60, z: -1.20, keep: 0.55, spot: { x: -2.48, z: -1.91 }, vSpot: { x: -2.58, z: -0.42 } };
+  }
   ROOM_L = L;
   return L;
 }
@@ -586,8 +709,8 @@ function buildTable(L) {
   if (L.kotatsu) {
     kotatsuGroup = buildFurniture('kotatsu', L.table.x, 0, L.table.z);
     // 寝転がったときの 布団のふくらみ。ふだんは隠しておく
-    const cover = kotatsuGroup && kotatsuGroup.userData.parts.kotatsu_cover;
-    if (cover) { cover.rotation.y = L.kLie.coverYaw; cover.visible = false; }
+    // （ふくらみ kotatsu_cover と、その白い ふち kotatsu_coverHem を、いっしょに動かす）
+    kotatsuCoverParts().forEach((cover) => { cover.rotation.y = L.kLie.coverYaw; cover.visible = false; });
   }
 }
 
@@ -619,6 +742,139 @@ function avoidBed(p, slide) {
     p.x = dL < dR ? B.x0 : B.x1;
     p.z = Math.min(B.z1, p.z + (slide || 0));
   }
+  return true;
+}
+
+// 金魚ばちの台の中へ入らないようにする（p = {x, z} を、台の外へ出す。動かしたら true）
+function avoidFish(p, keep) {
+  const f = ROOM_L && ROOM_L.fish;
+  if (!f) return false;
+  const dx = p.x - f.x, dz = p.z - f.z, d = Math.hypot(dx, dz);
+  if (d >= keep - 1e-6) return false;
+  if (d < 1e-4) { p.x = f.x + keep; return true; }
+  p.x = f.x + dx / d * keep;
+  p.z = f.z + dz / d * keep;
+  return true;
+}
+
+// ── 金魚ばち（ペットが飼っている金魚）──
+// 左の壁ぎわの 小さな台に のせる。金魚は、ばちの中を ゆっくり回って泳ぐ。
+// ペットは、ときどき のぞきに来る（startFishVisit）。その日の最初は、えさをやる。世話の目盛りは無く、金魚は弱らない。
+let fishBowl = null;         // { group, fish: [{ g, S, a }], pellets, t }
+let fishFeedT = -1;          // えさをやりはじめてからの秒（-1 = やっていない）
+let fishExcite = 0;          // 金魚が えさに集まる度合い（0〜1）
+let fishVisitTimer = null;   // 金魚ばちまで歩く間の見はり
+const FISH_TOSS = 0.9;       // のぞきはじめてから、最初の えさを投げるまでの秒
+const FISH_SWIM = [          // 金魚ごとの泳ぎ方: 回る半径・高さ・えさのときの高さ・速さ（1秒に回る角度）・回る向き・はじめの角度
+  { item: 'fishA', r: 0.105, y: 0.50, yFeed: 0.535, speed: 0.55, dir: 1, phase: 0.6 },
+  { item: 'fishB', r: 0.075, y: 0.41, yFeed: 0.49, speed: 0.75, dir: -1, phase: 3.4 },
+];
+function buildFishBowl(L) {
+  const g = buildFurniture('fishbowl', L.fish.x, 0, L.fish.z);
+  if (!g) return;
+  fishBowl = { group: g, fish: [], pellets: [], t: 0 };
+  FISH_SWIM.forEach((S) => {
+    const f = buildFurniture(S.item, 0, S.y, 0, g);
+    if (!f) return;
+    // おびれは、付け根を軸にして 左右に振る
+    const tail = f.userData.parts[S.item + '_tail'];
+    if (tail) {
+      tail.geometry.computeBoundingBox();
+      const px = tail.geometry.boundingBox.max.x - 0.012;
+      const pivot = new THREE.Group();
+      pivot.position.x = px; tail.position.x = -px;
+      f.add(pivot); pivot.add(tail);
+      f.userData.tail = pivot;
+    }
+    fishBowl.fish.push({ g: f, S, a: S.phase });
+  });
+  // えさ（小さな つぶ 3つ）。ふだんは隠しておく
+  const pm = new THREE.MeshLambertMaterial({ color: 0xc98a4b });
+  for (let i = 0; i < 3; i++) {
+    const pel = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), pm);
+    pel.visible = false; pel.userData.from = new THREE.Vector3();
+    roomGroup.add(pel); fishBowl.pellets.push(pel);
+  }
+  updateFishBowl(0);
+}
+
+// 金魚を泳がせる。えさの間は、つぶを ペットの手から ばちの中へ飛ばし、金魚を水面に集める
+const fishHand = new THREE.Vector3();
+function updateFishBowl(dt) {
+  const B = fishBowl;
+  if (!B) return;
+  B.t += dt;
+  const feeding = fishFeedT >= 0 && typeof PET !== 'undefined' && PET.state === 'fish';
+  if (feeding) fishFeedT += dt; else fishFeedT = -1;
+  const want = (feeding && fishFeedT > FISH_TOSS + 0.5 && fishFeedT < FISH_TOSS + 3.7) ? 1 : 0;
+  fishExcite += (want - fishExcite) * (1 - Math.exp(-dt * 3));
+  const e = fishExcite;
+  B.fish.forEach((f, i) => {
+    const S = f.S;
+    f.a += S.dir * S.speed * (1 + e * 1.6) * dt;
+    const r = S.r * (1 - e * 0.45);
+    const y = S.y + (S.yFeed - S.y) * e + Math.sin(B.t * 0.7 + S.phase) * 0.012 * (1 - e) + Math.sin(B.t * 6 + i * 2) * 0.006 * e;
+    f.g.position.set(Math.cos(f.a) * r, y, Math.sin(f.a) * r);
+    const wag = Math.sin(B.t * (6 + e * 5) + S.phase * 2);
+    f.g.rotation.y = -f.a - S.dir * Math.PI / 2 + wag * 0.07; // 進む向きへ頭を向ける（形は 右向きで作ってある）
+    f.g.rotation.z = e * 0.35;                               // えさを食べるときは、頭を上へ向ける
+    if (f.g.userData.tail) f.g.userData.tail.rotation.y = wag * 0.5;
+  });
+  // えさの つぶ: 0.28秒おきに1つずつ投げる。0.5秒で 山なりに飛んで水面に落ち、しばらく うかんでから 食べられて消える
+  const F = ROOM_L.fish;
+  B.pellets.forEach((pel, i) => {
+    const t = feeding ? fishFeedT - (FISH_TOSS + i * 0.28) : -1;
+    if (t < 0 || t > 2.3) { pel.visible = false; pel.userData.thrown = false; return; }
+    if (!pel.userData.thrown) {
+      // 投げる瞬間の、ペットの右手の場所から飛ばす
+      const arm = petGroup && petGroup.userData.armR;
+      if (arm) { fishHand.set(0, -0.2, 0.02); arm.localToWorld(fishHand); roomGroup.worldToLocal(fishHand); }
+      else fishHand.set(petGroup.position.x, 0.5, petGroup.position.z);
+      pel.userData.from.copy(fishHand); pel.userData.thrown = true;
+    }
+    const ang = i * 2.1 + 0.4, ex = F.x + Math.cos(ang) * 0.045, ez = F.z + Math.sin(ang) * 0.045, ey = 0.6;
+    const s = Math.min(1, t / 0.5), from = pel.userData.from;
+    pel.position.set(from.x + (ex - from.x) * s, from.y + (ey - from.y) * s + Math.sin(Math.PI * s) * 0.24, from.z + (ez - from.z) * s);
+    if (s >= 1) pel.position.y = ey + Math.sin(B.t * 5 + i) * 0.004;
+    pel.scale.setScalar(t > 1.7 ? Math.max(0.01, 1 - (t - 1.7) / 0.6) : 1);
+    pel.visible = true;
+  });
+}
+
+// 金魚ばちを のぞきに行く。今日まだ えさをやっていなければ、えさをやる（1日に1回）。歩きはじめたら true
+function startFishVisit() {
+  const F = ROOM_L && ROOM_L.fish;
+  if (!F || !fishBowl || !petGroup || typeof PET === 'undefined' || PET.delivering || playMode
+      || (typeof pettingMode !== 'undefined' && pettingMode) || petProp || floorProp || bathGroup) return false;
+  if (PET.state !== 'idle' && PET.state !== 'wander') return false;
+  PET.targetX = F.spot.x / 5 + 0.5;
+  PET.targetY = F.spot.z / 5 + 0.5;
+  const begun = Date.now();
+  if (fishVisitTimer) clearInterval(fishVisitTimer);
+  fishVisitTimer = setInterval(() => {
+    // 中断: 時間切れ・配達・別の行動に切り替わった・別の所へ歩き出した
+    if (Date.now() - begun > 12000 || PET.delivering || (PET.state !== 'idle' && PET.state !== 'wander')
+        || Math.hypot((PET.targetX - 0.5) * 5 - F.spot.x, (PET.targetY - 0.5) * 5 - F.spot.z) > 0.05) {
+      clearInterval(fishVisitTimer); fishVisitTimer = null;
+      return;
+    }
+    if (Math.hypot(petGroup.position.x - F.spot.x, petGroup.position.z - F.spot.z) < 0.12) {
+      clearInterval(fishVisitTimer); fishVisitTimer = null;
+      // 金魚ばちの方へ向き直って、のぞく
+      petYawTarget = Math.atan2(F.x - petGroup.position.x, F.z - petGroup.position.z);
+      PET.targetX = PET.x;
+      PET.targetY = PET.y;
+      const today = new Date().toDateString();
+      const feed = PET.fishFed !== today;
+      PET.state = 'fish';
+      PET.stateTimer = feed ? GESTURE_SEC.fishFeed : GESTURE_SEC.fishLook;
+      fishFeedT = feed ? 0 : -1;
+      if (feed) PET.fishFed = today;
+      if (typeof noteEvent === 'function') noteEvent(feed ? 'fishFeed' : 'fishLook');
+      PET.reaction = '🐟';
+      PET.reactionTimer = 2;
+    }
+  }, 100);
   return true;
 }
 
@@ -787,7 +1043,7 @@ function buildBall(x, y, z) {
 let petEyeL = null, petEyeR = null;
 let petWhiteL = null, petWhiteR = null;
 // ===== CadKit で作った形のペット =====
-// pet_bear.js などのデータ（window.PET_MODELS.<どうぶつ>）から組み立てる。
+// pet_bear.js・pet_cat.js・pet_dog.js のデータ（window.PET_MODELS.<どうぶつ>）から組み立てる。
 // データが無いどうぶつ・読み込めなかったときは、下の buildPet3D が今までどおり球と円すいで組み立てる。
 // アドレスに ?model=old を付けて開くと、データがあっても今までの形で組み立てる（見比べ用）。
 const PET_MODEL_OFF = /[?&]model=old/.test(location.search);
@@ -818,32 +1074,51 @@ function petModelGeometries(animal) {
   return petModelGeoCache[animal];
 }
 
+// 体の色から、濃い色（ネコの しま・イヌの耳）を作る: 赤・緑・青を それぞれ 0.72倍
+function petDarkColor(colorNum) {
+  const k = (v) => Math.round(v * 0.72);
+  return (k((colorNum >> 16) & 0xff) << 16) | (k((colorNum >> 8) & 0xff) << 8) | k(colorNum & 0xff);
+}
+
 // animal の形のデータがあれば、parent の中にペットを組み立てて、関節と目を返す（無ければ null）。
-// 関節（頭・両うで・両足）は、今までの形と同じ名前で返すので、動きのコードはそのまま使える
+// 関節（頭・両うで・両足）は、今までの形と同じ名前で返すので、動きのコードはそのまま使える。
+// しっぽを振る どうぶつ（ネコ・イヌ）は、しっぽの付け根の関節も返す（tail）
 function buildPetFromModel(parent, animal, colorNum) {
   if (PET_MODEL_OFF) return null;
   const model = window.PET_MODELS && window.PET_MODELS[animal];
   const geos = petModelGeometries(animal);
   if (!model || !geos) return null;
+  // 部品の色: main = 飼い主が選んだ体の色 / dark = その濃い色 / fixed = データに書いてある色のまま（白・目・鼻・肉球・ひげ など）
   const mats = {
     main: new THREE.MeshLambertMaterial({ color: colorNum }),
+    dark: new THREE.MeshLambertMaterial({ color: petDarkColor(colorNum) }),
     white: new THREE.MeshLambertMaterial({ color: 0xffffff }),
     earIn: new THREE.MeshLambertMaterial({ color: 0xffe0e6 }),
     eye: new THREE.MeshLambertMaterial({ color: 0x333333 }),
     nose: new THREE.MeshLambertMaterial({ color: 0xe91e63 }),
   };
+  const fixedMats = {}; // 同じ色の部品は、1つの材質を使い回す
+  const matOf = (p) => {
+    if (p.role === 'fixed' && p.color) {
+      if (!fixedMats[p.color]) fixedMats[p.color] = new THREE.MeshLambertMaterial({ color: parseInt(p.color.replace('#', ''), 16) });
+      return fixedMats[p.color];
+    }
+    return mats[p.role] || mats.white;
+  };
   const joints = { body: parent };
-  ['head', 'armL', 'armR', 'legL', 'legR'].forEach((k) => {
-    const g = new THREE.Group();
+  ['head', 'armL', 'armR', 'legL', 'legR', 'tail'].forEach((k) => {
     const pv = model.pivots[k];
+    if (!pv) return; // しっぽの関節は、ネコとイヌだけ
+    const g = new THREE.Group();
     g.position.set(pv[0] / 100, pv[1] / 100, pv[2] / 100);
     parent.add(g);
     joints[k] = g;
   });
-  const out = { head: joints.head, armL: joints.armL, armR: joints.armR, legL: joints.legL, legR: joints.legR, tris: model.tris };
+  const out = { head: joints.head, armL: joints.armL, armR: joints.armR, legL: joints.legL, legR: joints.legR, tail: joints.tail || null, tris: model.tris };
   model.parts.forEach((p, i) => {
-    const mesh = new THREE.Mesh(geos[i], mats[p.role] || mats.white);
-    mesh.castShadow = p.role === 'main';
+    const mesh = new THREE.Mesh(geos[i], matOf(p));
+    mesh.name = p.name;
+    mesh.castShadow = p.role === 'main' || p.role === 'dark';
     if (p.center) {
       // 目と白目: まばたきで縦に縮めるので、目の中心に置く
       mesh.position.set(p.center[0] / 100, p.center[1] / 100, p.center[2] / 100);
@@ -853,6 +1128,24 @@ function buildPetFromModel(parent, animal, colorNum) {
     joints[p.joint].add(mesh);
   });
   return out;
+}
+
+// CadKit で作った形の しっぽを ゆらす（しっぽは1つの部品なので、付け根の関節 tj を回す）。
+// phase = ゆれの進み具合（PET.bobPhase） / happy = 嬉しいとき（イヌは速く振る）
+// onBack = あおむけの度合い（0 = 立っている 〜 1 = あおむけ）。あおむけのときは、しっぽが床に めりこまないように たたむ
+function swayPetTail(tj, animal, phase, happy, onBack) {
+  const b = onBack || 0;
+  if (animal === 'cat') {
+    // ネコ: 体の横へ巻いた しっぽを、ゆっくり前後に ゆらす。あおむけのときは、体の横へ回して 床の上に出す
+    tj.rotation.y = Math.sin(phase * 0.8) * 0.2 * (1 - b) - 1.0 * b;
+    tj.rotation.z = Math.sin(phase * 0.5 + 1) * 0.06 * (1 - b);
+  } else {
+    // イヌ: 左右に パタパタ。あおむけのときは、背中に そわせて たたむ
+    const wag = Math.sin(phase * (happy ? 6 : 1.5)) * (1 - b);
+    tj.rotation.z = wag * 0.4;
+    tj.rotation.y = wag * 0.24;
+    tj.rotation.x = 0.64 * b;
+  }
 }
 
 function buildPet3D() {
@@ -875,6 +1168,8 @@ function buildPet3D() {
     petGroup.userData.legR = built.legR;
     petEyeL = built.eyeL; petEyeR = built.eyeR;
     petWhiteL = built.whiteL; petWhiteR = built.whiteR;
+    // しっぽの関節があるどうぶつ（ネコ・イヌ）は、animate が しっぽを ゆらす
+    if (built.tail) { petGroup.userData.tailJoint = built.tail; petGroup.userData.tailType = petAnimal; }
     petGroup.position.set(0, 0, 0.5);
     return;
   }
@@ -1099,6 +1394,7 @@ let petKotatsuLie = false;   // こたつに足を入れて寝転がっている
 let petKotatsuT = 0;         // 0 = こたつ布団のふちに立っている 〜 1 = 足を入れて寝転がっている
 let petReadPose = 'prone';   // 本を読む姿勢: prone = うつ伏せ / supine = あおむけ
 let petReadAmt = 0;          // 本を読んでいる度合い（0〜1）。足の動きの大きさに使う
+let petTailHide = 0;         // しっぽを しまっている度合い（0 = 出している 〜 1 = おふろで おゆの中に しまっている）
 let petScriptedUntil = 0;    // この時刻までは、ドアの出入りなど別の処理がペットを運んでいる（自分では歩かない）
 let petLastX = null;
 let petLastZ = 0;
@@ -1124,12 +1420,14 @@ function animate(ts) {
   if (petGroup && typeof PET !== 'undefined') {
     const u = petGroup.userData;
     PET.bobPhase += BOB_SPEED * dt;
+    updateSnack(dt); // ちゃぶ台の上に おやつが出ていたら、席へ向かう・食べる
     // 行き先が家具の中なら、家具の手前に直す（ちゃぶ台・こたつ・ベッドの中へは、歩いて入らない）
-    if (ROOM_L && (ROOM_L.table || ROOM_L.bed) && petBedT === 0 && petKotatsuT === 0) {
+    if (ROOM_L && (ROOM_L.table || ROOM_L.bed || ROOM_L.fish) && petBedT === 0 && petKotatsuT === 0) {
       const tp = { x: (PET.targetX - 0.5) * 5, z: (PET.targetY - 0.5) * 5 };
       const c1 = avoidTable(tp, ROOM_L.table ? ROOM_L.table.keep : 0);
       const c2 = avoidBed(tp, 0);
-      if (c1 || c2) { PET.targetX = tp.x / 5 + 0.5; PET.targetY = tp.z / 5 + 0.5; }
+      const c3 = avoidFish(tp, ROOM_L.fish ? ROOM_L.fish.keep : 0);
+      if (c1 || c2 || c3) { PET.targetX = tp.x / 5 + 0.5; PET.targetY = tp.z / 5 + 0.5; }
     }
     // PET.x/y (0-1) → 3D座標 (-2.5 ~ 2.5)
     const tx = (PET.targetX - 0.5) * 5;
@@ -1148,7 +1446,8 @@ function animate(ts) {
 
     // ポーズ中は移動しない（眠っている間・おふろの間も、その場にいる）
     const posing = PET.state === 'lyingOnRug' || PET.state === 'sitting' || PET.state === 'hopping' || PET.state === 'stretch'
-      || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'sleep' || PET.state === 'bath';
+      || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'fish' || PET.state === 'sleep' || PET.state === 'bath'
+      || (PET.state === 'eat' && petEatSeat);
     const moving = !posing && !scripted && dist > 0.05;
     const petting = typeof pettingMode !== 'undefined' && pettingMode;
     const ballWatch = playMode && throwBall && !playBallFlying;
@@ -1222,11 +1521,11 @@ function animate(ts) {
     if (ROOM_L && petBedT === 0 && petKotatsuT === 0 && PET.state !== 'bath' && petGroup.visible) {
       const pp = petGroup.position;
       const t = ROOM_L.table;
-      if (t) {
-        const ox = pp.x - t.x, oz = pp.z - t.z;
-        if (avoidTable(pp, t.keep - 0.02) && ownStep > 0) {
-          // ちゃぶ台のふちに沿って すべる。まっすぐ ちゃぶ台へ向かっていると、押し戻されるだけで進めないので、
-          // 進めなかった分だけ、行き先に近い側へ回りこむ（1コマに進む長さは、歩く速さのままにする）
+      // 丸い家具（ちゃぶ台・金魚ばちの台）は、ふちに沿って すべる。まっすぐ家具へ向かっていると、押し戻されるだけで進めないので、
+      // 進めなかった分だけ、行き先に近い側へ回りこむ（1コマに進む長さは、歩く速さのままにする）
+      const slideRound = (c, keep, avoid) => {
+        const ox = pp.x - c.x, oz = pp.z - c.z;
+        if (avoid(pp, keep) && ownStep > 0) {
           const got = Math.hypot(pp.x - petLastX, pp.z - petLastZ);
           if (got < ownStep) {
             const d = Math.hypot(ox, oz) || 1;
@@ -1234,10 +1533,12 @@ function animate(ts) {
             if (sx * (tx - pp.x) + sz * (tz - pp.z) < 0) { sx = -sx; sz = -sz; }
             pp.x += sx * (ownStep - got);
             pp.z += sz * (ownStep - got);
-            avoidTable(pp, t.keep - 0.02);
+            avoid(pp, keep);
           }
         }
-      }
+      };
+      if (t) slideRound(t, t.keep - 0.02, avoidTable);
+      if (ROOM_L.fish) slideRound(ROOM_L.fish, ROOM_L.fish.keep - 0.02, avoidFish);
       avoidBed(pp, ownStep);
     }
     petLastX = petGroup.position.x;
@@ -1269,7 +1570,7 @@ function animate(ts) {
         // ラグに「着いたとき」に1回だけ、座る or 寝る。
         // 以前は立ち止まっている間ずっと判定していたので、しぐさが終わるたびにすぐ座り直し、
         // ラグの上から動けなくなっていた（窓を見る・のび・本・水やりなどが出なかった）
-        if (petWasMoving && (PET.state === 'idle' || PET.state === 'wander')) {
+        if (petWasMoving && (PET.state === 'idle' || PET.state === 'wander') && !snackQueue) { // （おやつを食べに行く途中は、寄り道しない）
           // ちゃぶ台をのせたカーペットは広く、歩く先のほとんどがカーペットの上になる。
           // 着くたびに座ると座ってばかりになるので、そのときは半分より少なめにする
           const onRug = petOnRug() && (!ROOM_L.table || Math.random() < 0.45);
@@ -1287,6 +1588,7 @@ function animate(ts) {
               PET.stateTimer = GESTURE_SEC.lyingOnRug;
               PET.reaction = '😴';
               PET.reactionTimer = 1.7;
+              if (typeof noteEvent === 'function') noteEvent('rug');
             }
             // ちゃぶ台があるときは、ちゃぶ台に向かって座る・ちゃぶ台に沿って寝転がる
             if (PET.state === 'sitting' || PET.state === 'lyingOnRug') petFaceOnRug(PET.state);
@@ -1317,6 +1619,11 @@ function animate(ts) {
       // ベッドで眠る: あおむけで、頭をまくらの方（画面の左）へ。体には かけ布団がかかる
       T.rx = -1.57; T.rz = 1.57; T.aLz = -0.15; T.aRz = 0.15;
       O.hx = Math.sin(bp * 0.35) * 0.04;
+    } else if (st === 'eat' && petEatSeat) {
+      // ちゃぶ台（こたつ）で おやつを食べる: 座って、両手を ちゃぶ台の ふちへ出し、おやつの方へ頭を下げて もぐもぐ
+      T.y = -0.05; T.lLx = -1.57; T.lRx = -1.57; T.lLz = -0.25; T.lRz = 0.25;
+      T.aLx = -1.0; T.aRx = -1.0; T.aLz = -0.12; T.aRz = 0.12;
+      if (snackEatT >= 0) { T.hx = 0.34; O.hx = Math.sin(bp * 2.6) * 0.09; }
     } else if (st === 'sitting' || st === 'sleep') {
       // 座る: 足を前に伸ばす
       T.y = -0.05; T.lLx = -1.57; T.lRx = -1.57; T.lLz = -0.25; T.lRz = 0.25;
@@ -1360,6 +1667,15 @@ function animate(ts) {
           });
         }
       }
+    } else if (st === 'fish') {
+      // 金魚ばちを のぞく: 少し前へ かがんで、頭を下げる。ゆっくり首を動かして、金魚を目で追う
+      T.rx = 0.10; T.hx = 0.30; T.aLx = -0.3; T.aRx = -0.3;
+      O.hx = Math.sin(bp * 0.4) * 0.05;
+      if (fishFeedT >= 0 && fishFeedT > 0.35 && fishFeedT < FISH_TOSS + 1.3) {
+        // えさをやる: 右うでを上げて、つぶを 1つずつ ぽいっと投げる
+        T.aRx = -1.9; T.aRz = -0.12;
+        if (fishFeedT > FISH_TOSS - 0.1) O.aRx = Math.sin((fishFeedT - FISH_TOSS) / 0.28 * Math.PI * 2) * 0.2;
+      }
     } else if (st === 'stretch') {
       // のび（バンザイ）
       T.aLx = -1.8; T.aRx = -1.8; T.aLz = -0.3; T.aRz = 0.3;
@@ -1373,6 +1689,10 @@ function animate(ts) {
         // 窓に着いた瞬間から、外を見ている時間を数えはじめる
         PET.windowArrived = true;
         PET.stateTimer = GESTURE_SEC.lookWindow;
+        // 外の天気を、頭の上の絵文字で出して、日記にも書く
+        const seen = (typeof WINDOW_VIEW !== 'undefined') ? WINDOW_VIEW.info() : null;
+        if (seen) { PET.reaction = WINDOW_VIEW.emoji(); PET.reactionTimer = 2; }
+        if (typeof noteEvent === 'function') noteEvent('window', seen ? { sky: seen.sky, part: seen.part } : null);
       }
       T.y = 0.09; T.aLx = -1.2; T.aRx = -1.2; T.aLz = -0.25; T.aRz = 0.25; T.hx = -0.35;
       O.y = Math.abs(Math.sin(bp * 0.8)) * 0.04;
@@ -1470,6 +1790,9 @@ function animate(ts) {
         hx = -Math.atan2(by, Math.sqrt(bx * bx + bz * bz));
         hz = 0;
         kH = 1 - Math.exp(-dt * 10);
+      } else if (st === 'eat' && petEatSeat && snackMesh) {
+        // 食べている間は、おやつの方へ顔を向ける
+        hy = Math.max(-0.6, Math.min(0.6, angDiff(Math.atan2(snackMesh.position.x - petGroup.position.x, snackMesh.position.z - petGroup.position.z), petGroup.rotation.y)));
       } else if (st === 'idle' || st === 'sitting') {
         // ゆっくり横を見る＋たまに首を傾げる
         hy = Math.sin(bp * 0.4) * 0.25;
@@ -1490,7 +1813,17 @@ function animate(ts) {
     }
 
     // しっぽのアニメーション
-    if (petGroup.userData.tailType === 'cat' && petGroup.userData.tailSegs) {
+    if (petGroup.userData.tailJoint) {
+      // CadKit で作った形。イヌは、嬉しいとき（リアクション中・おやつ中）は速く振る。
+      // 体が後ろへ たおれているほど（こたつ・ベッド・あおむけで本・なでたときのゴロン）、しっぽを たたむ（床に めりこまないように）
+      const tj = petGroup.userData.tailJoint;
+      swayPetTail(tj, petGroup.userData.tailType, PET.bobPhase, !!PET.reaction || PET.state === 'eat', clamp01((-petGroup.rotation.x - 0.4) / 0.6));
+      // おふろの間は、しっぽを おゆの中に しまう（ネコの長い しっぽが、おけの かべを つきぬけて見えるため）。
+      // 入るときに少しずつ縮めて、出るときに少しずつ戻す
+      petTailHide += ((PET.state === 'bath' ? 1 : 0) - petTailHide) * (1 - Math.exp(-dt * 8));
+      tj.visible = petTailHide < 0.98;
+      tj.scale.setScalar(Math.max(0.02, 1 - petTailHide));
+    } else if (petGroup.userData.tailType === 'cat' && petGroup.userData.tailSegs) {
       // ネコ: 3節を位相をずらして揺らす→しなやかな波打ち
       petGroup.userData.tailSegs.forEach((seg, i) => {
         seg.rotation.z = Math.sin(PET.bobPhase * 0.8 - i * 0.7) * 0.28;
@@ -1503,10 +1836,14 @@ function animate(ts) {
     }
   }
 
+  updateCamera(dt);
   renderer.render(scene, camera);
 
   // 気持ちの絵文字を、頭の上に出す（描いた直後なので、頭の位置が最新になっている）
   updateReactionBubble();
+  updateVisitorBubble();
+  updatePetTalk(dt);
+  updateFishBowl(dt);
 
   // アドレスに ?fps=1 を付けて開いたときだけ、描く速さを左下に出す（スマホの実機で重さを確かめる用）
   if (fpsEl) {
@@ -1553,8 +1890,12 @@ function animate(ts) {
     else { skyColor = 0x1a1a3e; skyOpacity = 0.8; }
     windowGlass.material.color.setHex(0xffffff);
     windowGlass.material.opacity = 0.1;
-    // 窓の後ろの空も連動
-    if (windowSky) windowSky.material.color.setHex(skyColor);
+    // 窓の外の景色（window_view.js）があるときは、景色を描き直して、その空の色を ドアの外と背景に使う
+    updateWindowPasser(dt); // 窓の外を通る、ほかの人のペット（景色を描き直す前に、ペットの絵を用意する）
+    const view = (windowSky && windowSky.material.map && typeof WINDOW_VIEW !== 'undefined') ? WINDOW_VIEW.update() : null;
+    if (view) skyColor = view.skyHex;
+    // 窓の後ろの空も連動（景色の絵を はっているときは、絵の色を変えないよう 白のままにする）
+    if (windowSky && !view) windowSky.material.color.setHex(skyColor);
     // ドアの外の空も同じ色に連動（ドアを開けた時に窓と同じ空が見える）
     if (doorSky) doorSky.material.color.setHex(skyColor);
     // 背景色（ドアの隙間から見える空）も連動
@@ -1576,14 +1917,22 @@ function animate(ts) {
     // 自分のペットが ちゃぶ台（冬は こたつ）に座っている・こたつで寝転がっている間は、おとなりも自分の席へ行って座る
     const vTable = ROOM_L && ROOM_L.table;
     const vKeep = vTable ? vTable.keep : 0;
-    const petAtTable = !!vTable && !(playMode && throwBall) && (petKotatsuLie
+    const petAtTable = !!vTable && !(playMode && throwBall) && (petKotatsuLie || (PET.state === 'eat' && petEatSeat)
       || (PET.state === 'sitting' && Math.hypot(petGroup.position.x - vTable.x, petGroup.position.z - vTable.z) < vKeep + 0.2));
     if (petAtTable) { tx = ROOM_L.vSeat.x; tz = ROOM_L.vSeat.z; }
-    // おとなりも、ちゃぶ台やベッドの中へは入らない（行き先を、家具の外へ直す）
+    // 自分のペットが 金魚ばちを のぞいている間は、おとなりも ばちのそばへ行って、いっしょに のぞく
+    const vFish = ROOM_L && ROOM_L.fish;
+    const petAtFish = !!vFish && PET.state === 'fish';
+    if (petAtFish) { tx = vFish.vSpot.x; tz = vFish.vSpot.z; }
+    // おやつを もらったら、自分の席へ行って、座って食べる（自分のペットが どこに いても）
+    const vEating = !!visitorSnack && !!vTable;
+    if (vEating) { tx = ROOM_L.vSeat.x; tz = ROOM_L.vSeat.z; }
+    // おとなりも、ちゃぶ台・ベッド・金魚ばちの台の中へは入らない（行き先を、家具の外へ直す）
     if (ROOM_L) {
       const vp = { x: tx, z: tz };
       avoidTable(vp, vKeep);
       avoidBed(vp, 0);
+      avoidFish(vp, vFish ? vFish.keep : 0);
       tx = vp.x; tz = vp.z;
     }
     const vdx = tx - visitorGroup.position.x;
@@ -1591,23 +1940,56 @@ function animate(ts) {
     const vWalking = Math.abs(vdx) > 0.08 || Math.abs(vdz) > 0.08;
     // 足: 席に着いたら前へのばして座る。歩く・立つときは戻す（形に足の関節があるときだけ）
     const vu = visitorGroup.userData;
-    const vSit = petAtTable && !vWalking;
+    const vSit = (petAtTable || vEating) && !vWalking;
     if (vu.legL) {
       const want = vSit ? -1.57 : 0;
       vu.legL.rotation.x += (want - vu.legL.rotation.x) * 0.15;
       vu.legR.rotation.x += (want - vu.legR.rotation.x) * 0.15;
+    }
+    // うで: 食べている間は、両手を ちゃぶ台の ふちへ出す
+    if (vu.armL) {
+      const wantA = (visitorSnack && visitorSnack.t >= 0) ? -1.0 : 0;
+      vu.armL.rotation.x += (wantA - vu.armL.rotation.x) * 0.15;
+      vu.armR.rotation.x += (wantA - vu.armR.rotation.x) * 0.15;
+    }
+    // ちゃぶ台の上の おやつ: 席に座ったら食べはじめて、3口で食べる（大きさの変わり方は、自分のペットの おやつ と同じ）
+    if (visitorSnack) {
+      const vs = visitorSnack;
+      vs.pop = Math.min(1, vs.pop + dt / 0.3);
+      vs.size += (SNACK_LEFT[vs.bites] - vs.size) * (1 - Math.exp(-dt * 14));
+      vs.mesh.scale.setScalar(Math.max(0.01, vs.pop * vs.pop * (3 - 2 * vs.pop) * vs.size));
+      if (vs.t < 0) {
+        if (vSit) {
+          vs.t = 0;
+          visitorCareKind = 'snack';                                    // うつむいて もぐもぐ
+          visitorCareUntil = performance.now() + SNACK_DONE * 1000 + 300;
+          visitorBubble = '😋';
+        }
+      } else {
+        vs.t += dt;
+        let bites = 0;
+        for (let i = 0; i < SNACK_BITES.length; i++) if (vs.t >= SNACK_BITES[i]) bites++;
+        if (bites > vs.bites) { vs.bites = bites; if (bites === 1 && typeof SFX !== 'undefined') SFX.play('munch'); }
+        if (vs.t >= SNACK_DONE) { roomGroup.remove(vs.mesh); visitorSnack = null; }
+      }
     }
     if (vWalking) {
       // とことこ歩いて付いていく
       visitorGroup.position.x += vdx * 0.03;
       visitorGroup.position.z += vdz * 0.03;
       avoidTable(visitorGroup.position, vKeep - 0.02);
+      if (vFish) avoidFish(visitorGroup.position, vFish.keep - 0.02);
       visitorGroup.position.y = Math.abs(Math.sin(PET.bobPhase * 2.5)) * 0.04;
       visitorGroup.rotation.y = Math.atan2(vdx, vdz);
     } else if (vSit) {
       // ちゃぶ台（こたつ）に向かって座る
       visitorGroup.position.y += (-0.05 - visitorGroup.position.y) * 0.15;
       const wantYaw = Math.atan2(vTable.x - visitorGroup.position.x, vTable.z - visitorGroup.position.z);
+      visitorGroup.rotation.y += angDiff(wantYaw, visitorGroup.rotation.y) * 0.15;
+    } else if (petAtFish) {
+      // 金魚ばちの方を向いて、のぞく
+      visitorGroup.position.y = Math.sin(PET.bobPhase) * 0.015;
+      const wantYaw = Math.atan2(vFish.x - visitorGroup.position.x, vFish.z - visitorGroup.position.z);
       visitorGroup.rotation.y += angDiff(wantYaw, visitorGroup.rotation.y) * 0.15;
     } else if (PET.state === 'hopping') {
       // 自分のペットが跳ねているときは、少しずらして いっしょに跳ねる
@@ -1632,6 +2014,25 @@ function animate(ts) {
     if (visitorGroup.userData.head) {
       visitorGroup.userData.head.rotation.z = Math.sin(PET.bobPhase * 0.3) * 0.08;
     }
+    // かわいがってもらったら、よろこぶ（なでる = はずんで 頭を左右にふる / おやつ = うつむいて もぐもぐ）
+    const careLeft = (visitorCareUntil - performance.now()) / 1000;
+    const vHead = visitorGroup.userData.head;
+    // おとなりの しっぽも ゆらす（イヌは、かわいがってもらっている間は速く振る。少し ずらして、自分のペットと そろわないようにする）
+    if (visitorGroup.userData.tailJoint) swayPetTail(visitorGroup.userData.tailJoint, visitorGroup.userData.tailType, PET.bobPhase + 1.7, careLeft > 0);
+    if (careLeft > 0) {
+      if (visitorCareKind === 'snack') {
+        if (!vSit) visitorGroup.position.y += Math.abs(Math.sin(careLeft * 9)) * 0.035;
+        if (vHead) vHead.rotation.x = 0.18 + Math.sin(careLeft * 12) * 0.08;
+      } else {
+        if (!vSit) visitorGroup.position.y += Math.abs(Math.sin(careLeft * 7)) * 0.1;
+        if (vHead) vHead.rotation.z = Math.sin(careLeft * 6) * 0.22;
+      }
+    } else if (vHead) {
+      // 金魚ばちを のぞいている間は、頭を下げる。それ以外は、うつむいた頭を 少しずつ戻す
+      const wantX = (petAtFish && !vWalking) ? 0.3 : 0;
+      vHead.rotation.x += (wantX - vHead.rotation.x) * 0.15;
+      if (!wantX && Math.abs(vHead.rotation.x) < 0.005) vHead.rotation.x = 0;
+    }
   }
 
   // しぐさごとの姿勢は、上の「めあての姿勢」の所で決めて、描く前に体へ書いている
@@ -1642,6 +2043,11 @@ function animate(ts) {
 // 絵文字を決める処理は前からあったが、出す処理が昔の2D版にしかなく、3D版では画面に出ていなかった
 const reactionPos = new THREE.Vector3();
 let reactionMinY = 100; // これより上には出さない（上の名前の帯に重ならないように。measureReactionArea で測る）
+let visitorCardBox = null; // おとなりの札が出ている間の、札の右はしと下はし（部屋の左上から測った値。placeZoomBtn が測る）
+// 頭の上の 絵文字・吹き出しを、これより上には出さない高さ。上の帯の下。おとなりの札の真下に来るとき（寄って見ているとき など）は、札の下
+function bubbleMinY(x, half) {
+  return (visitorCardBox && x - half < visitorCardBox.right + 4) ? Math.max(reactionMinY, visitorCardBox.bottom + 44) : reactionMinY;
+}
 function measureReactionArea() {
   const bar = document.querySelector('.pet-bar');
   const area = document.querySelector('.room-area');
@@ -1651,6 +2057,38 @@ function measureReactionArea() {
   // スピーカーのボタンも、上の帯のすぐ下に置く（スマホでは帯が2段になって高さが変わるため、測って決める）
   const soundBtn = document.getElementById('soundBtn');
   if (soundBtn) soundBtn.style.top = (barBottom + 8) + 'px';
+  // 届けに来たペットの札も、上の帯のすぐ下（左）に置く
+  const visitorCard = document.getElementById('visitorCard');
+  if (visitorCard) visitorCard.style.top = (barBottom + 8) + 'px';
+  placeZoomBtn();
+}
+// ボール遊び・なでる の知らせの文を入れる。parts は 言葉の切れ目で分けた文。せまい画面で 1行に入らないときは、その切れ目で折れる（見た目に すきま は出ない）
+function setBannerText(id, parts) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = '';
+  parts.forEach((p, i) => { if (i) el.appendChild(document.createElement('wbr')); el.appendChild(document.createTextNode(p)); });
+}
+// 指で押す機器（スマホ・タブレット）か。知らせの言葉（クリック / タップ）を変えるのに使う
+function isTouchDevice() {
+  return !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
+}
+// 「もどる」（寄って見ているときだけ出る）は、スピーカーのボタンの下に置く。
+// スマホでは、おとなりの札が 右はし近くまで来て 2段になるので、札と ぶつかるときは 札の下へ ずらす
+function placeZoomBtn() {
+  const zoomBtn = document.getElementById('zoomBtn'), soundBtn = document.getElementById('soundBtn');
+  const area = document.querySelector('.room-area'), card = document.getElementById('visitorCard');
+  if (!zoomBtn || !soundBtn || !area) return;
+  const a = area.getBoundingClientRect(), s = soundBtn.getBoundingClientRect();
+  let top = s.bottom - a.top + 8;
+  visitorCardBox = null;
+  if (card && card.classList.contains('show')) {
+    const c = card.getBoundingClientRect();
+    visitorCardBox = { right: c.right - a.left, bottom: c.bottom - a.top }; // 頭の上の 絵文字・吹き出しが、札に かぶらないようにするのに使う
+    const left = s.right - (zoomBtn.offsetWidth || 96); // 「もどる」の左はし（右はしは、スピーカーのボタンに そろえてある）
+    if (c.right > left - 6 && c.bottom > a.top + top - 6) top = c.bottom - a.top + 8;
+  }
+  zoomBtn.style.top = Math.round(top) + 'px';
 }
 function updateReactionBubble() {
   const el = document.getElementById('petReaction');
@@ -1668,7 +2106,7 @@ function updateReactionBubble() {
   // ペットが画面の端にいても、絵文字が左右にはみ出さないようにする
   const x = Math.max(22, Math.min(roomW - 22, (reactionPos.x * 0.5 + 0.5) * roomW));
   const y = (-reactionPos.y * 0.5 + 0.5) * roomH + Math.sin(PET.bobPhase * 2) * 2;
-  el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + Math.max(reactionMinY, y).toFixed(1) + 'px) translate(-50%, -100%)';
+  el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + Math.max(bubbleMinY(x, 18), y).toFixed(1) + 'px) translate(-50%, -100%)';
   el.classList.add('show');
 }
 
@@ -1678,15 +2116,8 @@ function onResize() {
   roomW = container.clientWidth;
   roomH = container.clientHeight;
   camera.aspect = roomW / roomH;
-  // スマホ（縦長）ではカメラを引いて部屋全体を映す
-  if (window.innerWidth < 768) {
-    camera.fov = 64;
-    camera.position.set(3.8, 5.5, 3.8);
-  } else {
-    camera.fov = 44;
-    camera.position.set(4.9, 4.2, 4.9);
-  }
-  camera.lookAt(0, 0.3, 0);
+  setCamHome();
+  snapCamera(); // 寄って見ている間に 画面の大きさが変わっても、同じ点を見たままにする
   camera.updateProjectionMatrix();
   renderer.setSize(roomW, roomH);
   measureReactionArea();
@@ -1874,6 +2305,7 @@ function startReading() {
           if (petReadPose === 'supine') spawnHeldOpenBook(); else spawnOpenBook(1.22);
           PET.state = 'reading';
           PET.stateTimer = GESTURE_SEC.reading;
+          if (typeof noteEvent === 'function') noteEvent('read');
           PET.reaction = '📖';
           PET.reactionTimer = 2;
         }
@@ -1922,6 +2354,7 @@ function startBowlVisit(sitSec) {
         PET.y = PET.targetY = ty;
         PET.state = 'sitting';
         PET.stateTimer = sitSec || GESTURE_SEC.sitting;
+        if (!sitSec && typeof noteEvent === 'function') noteEvent('hungry'); // 長さの指定が無いのは、おなかがすいて来たとき
       }
       petYawTarget = Math.atan2(bowlX - petGroup.position.x, bowlZ - petGroup.position.z);
     }
@@ -1958,6 +2391,7 @@ function startBedSleep() {
       petBedSleep = true;
       PET.state = 'sleep';
       PET.stateTimer = BED_SLEEP_SEC;
+      if (typeof noteEvent === 'function') noteEvent('bed');
       // 眠っている間は、ずっと 💤 を出しておく
       PET.reaction = '💤';
       PET.reactionTimer = BED_SLEEP_SEC;
@@ -1996,6 +2430,7 @@ function startKotatsuLie() {
       petKotatsuLie = true;
       PET.state = 'lyingOnRug';
       PET.stateTimer = KOTATSU_LIE_SEC;
+      if (typeof noteEvent === 'function') noteEvent('kotatsu');
       PET.reaction = '😴';
       PET.reactionTimer = 1.7;
     }
@@ -2004,12 +2439,16 @@ function startKotatsuLie() {
 }
 
 // こたつ布団のふくらみを、今の様子に合わせる（足を入れて寝転がると、体の上で布団がふくらむ）
+function kotatsuCoverParts() {
+  const parts = kotatsuGroup && kotatsuGroup.userData.parts;
+  return parts ? [parts.kotatsu_cover, parts.kotatsu_coverHem].filter(Boolean) : [];
+}
 function updateKotatsuCover() {
-  const cover = kotatsuGroup && kotatsuGroup.userData.parts.kotatsu_cover;
-  if (!cover) return;
   const s = clamp01((petKotatsuT - 0.35) / 0.65);
-  cover.visible = s > 0;
-  if (s > 0) cover.scale.y = 0.2 + 0.8 * (s * s * (3 - 2 * s));
+  kotatsuCoverParts().forEach((cover) => {
+    cover.visible = s > 0;
+    if (s > 0) cover.scale.y = 0.2 + 0.8 * (s * s * (3 - 2 * s));
+  });
 }
 
 // かけ布団の形を、今の様子に合わせる（ふだんは たたんだ形。ベッドに入ったら、体にかけた形がふくらんで出てくる）
@@ -2080,6 +2519,7 @@ function startWatering() {
       PET.targetY = PET.y;
       PET.state = 'watering';
       PET.stateTimer = GESTURE_SEC.watering;
+      if (typeof noteEvent === 'function') noteEvent('water');
       PET.reaction = '💧';
       PET.reactionTimer = 2;
     }
@@ -2091,11 +2531,13 @@ function onRoomClick3D(e) {
   if (typeof PET !== 'undefined' && PET.delivering) return;
   // ボール投げモード中・なでなでモード中は歩行させない
   if (playMode || pettingMode) return;
+  // 届けに来たペットを押したら、なでる（自分のペットは歩かせない）
+  if (visitorGroup && visitorStaying && visitorInfo && !visitorCare.pet && hitVisitor(e)) { careVisitor('pet'); return; }
 
   // ポーズ中ならまず起き上がる
   if (typeof PET !== 'undefined') {
     const wasPosing = PET.state === 'lyingOnRug' || PET.state === 'sitting' || PET.state === 'hopping' || PET.state === 'stretch' || PET.state === 'lookWindow'
-      || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'sleep';
+      || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'fish' || PET.state === 'sleep';
     if (wasPosing) {
       // 眠っていたら 💤 も消す
       if (PET.state === 'sleep') { PET.reaction = null; PET.reactionTimer = 0; }
@@ -2104,6 +2546,8 @@ function onRoomClick3D(e) {
       resetPetPose();
     }
   }
+  // 金魚ばちを押したら、ペットが のぞきに行く
+  if (fishBowl && hitObject(e, fishBowl.group) && startFishVisit()) return;
 
   const rect = renderer.domElement.getBoundingClientRect();
   const mouse = new THREE.Vector2(
@@ -2183,6 +2627,7 @@ function showBath3D() {
   petLeaveBedNow();
   const bp = { x: petGroup.position.x + 0.5, z: petGroup.position.z };
   if (ROOM_L && ROOM_L.table) avoidTable(bp, ROOM_L.table.keep + 0.3);
+  if (ROOM_L && ROOM_L.fish) avoidFish(bp, ROOM_L.fish.keep + 0.3);
   const BB = ROOM_L && ROOM_L.bed && ROOM_L.bed.box;
   if (BB && bp.x > BB.x0 - 0.2 && bp.x < BB.x1 + 0.2 && bp.z < BB.z1 + 0.2) bp.z = BB.z1 + 0.2;
   const bx = bp.x;
@@ -2384,12 +2829,15 @@ let ballDragging = false;
 let ballDragStart = null;
 
 function enterPlayMode() {
-  if (PET.delivering) { showToast('ミハルは おでかけちゅう だよ'); return; }
+  if (PET.delivering) { showToast(PET.name + 'は おでかけちゅう だよ'); return; }
   playMode = true;
   playBallFlying = false;
   ballDragging = false;
   document.querySelector('.room-area').style.cursor = 'crosshair';
-  document.getElementById('playBanner').style.display = 'block';
+  // 指で押す機器（スマホ）では「タップ」「指で」と書く
+  const touch = isTouchDevice();
+  setBannerText('playBannerText', [touch ? '床をタップして' : '床をクリックして', 'ボールを投げよう！']);
+  document.getElementById('playBanner').classList.add('show');
 
   // ボールを床に出現させる
   if (throwBall) scene.remove(throwBall);
@@ -2403,7 +2851,9 @@ function enterPlayMode() {
   renderer.domElement.addEventListener('mousedown', onBallDragStart);
   renderer.domElement.addEventListener('mousemove', onBallDragMove);
   renderer.domElement.addEventListener('mouseup', onBallDragEnd);
-  showToast('ボールをドラッグで揺らすか、床をクリックして投げよう！');
+  // 指でも ボールを つかんで動かせるようにする（前は マウスの動きしか見ていなくて、スマホでは 揺らせなかった）
+  BALL_TOUCH_EVENTS.forEach(([type, fn]) => renderer.domElement.addEventListener(type, fn, { passive: false }));
+  showToast(touch ? 'ボールを指で揺らすか、床をタップして投げよう！' : 'ボールをドラッグで揺らすか、床をクリックして投げよう！');
 }
 
 function exitPlayMode() {
@@ -2413,11 +2863,12 @@ function exitPlayMode() {
   if (playChaseInterval) { clearInterval(playChaseInterval); playChaseInterval = null; }
   if (playPickupTimer) { clearTimeout(playPickupTimer); playPickupTimer = null; }
   document.querySelector('.room-area').style.cursor = '';
-  document.getElementById('playBanner').style.display = 'none';
+  document.getElementById('playBanner').classList.remove('show');
   renderer.domElement.removeEventListener('click', onThrowClick);
   renderer.domElement.removeEventListener('mousedown', onBallDragStart);
   renderer.domElement.removeEventListener('mousemove', onBallDragMove);
   renderer.domElement.removeEventListener('mouseup', onBallDragEnd);
+  BALL_TOUCH_EVENTS.forEach(([type, fn]) => renderer.domElement.removeEventListener(type, fn));
   if (throwBall) { scene.remove(throwBall); throwBall = null; }
 }
 
@@ -2467,6 +2918,35 @@ function onBallDragEnd(e) {
   if (throwBall) throwBall.position.y = 0.1;
 }
 
+// ── 指で ボールを つかんで動かす（スマホ）。マウスのときと同じ処理を、指の位置で呼ぶ ──
+function ballTouchPoint(e) {
+  const t = e.touches[0] || e.changedTouches[0];
+  return t ? { clientX: t.clientX, clientY: t.clientY, preventDefault() {} } : null;
+}
+function onBallTouchStart(e) {
+  if (e.touches.length !== 1) return;
+  const p = ballTouchPoint(e);
+  if (!p) return;
+  onBallDragStart(p);
+  // ボールを つかんだときは、ブラウザが このあと作る マウスの動きと クリック を止める（放したときに 投げてしまわないように）。
+  // ボールの外を押したときは 止めない（今までどおり、クリックとして 床へ投げる）
+  if (ballDragging) e.preventDefault();
+}
+function onBallTouchMove(e) {
+  if (!ballDragging) return;
+  const p = ballTouchPoint(e);
+  if (!p) return;
+  e.preventDefault(); // 指を下へ動かしたときに、ページの読み直し（引っぱって更新）が始まらないようにする
+  onBallDragMove(p);
+}
+function onBallTouchEnd(e) {
+  if (!ballDragging) return;
+  onBallDragEnd();
+  ballDragStart = null; // 指で つかんだときは クリックが来ないので、「つかんでいた」の しるし を ここで消す
+  e.preventDefault();
+}
+const BALL_TOUCH_EVENTS = [['touchstart', onBallTouchStart], ['touchmove', onBallTouchMove], ['touchend', onBallTouchEnd], ['touchcancel', onBallTouchEnd]];
+
 function onThrowClick(e) {
   if (!playMode || typeof PET === 'undefined' || PET.delivering) return;
   // ドラッグ操作だった場合は投げない
@@ -2514,6 +2994,7 @@ function onThrowClick(e) {
   throwBall.position.set(petGroup.position.x, 0.1, petGroup.position.z + 0.3);
   throwBall.castShadow = true;
   scene.add(throwBall);
+  if (typeof noteEvent === 'function') noteEvent('play'); // ボールを投げてもらったら、日記に書く
 
   const ballStart = throwBall.position.clone();
   const S = ROOM_SIZE / 2 - 0.3;
@@ -2634,7 +3115,8 @@ function onThrowClick(e) {
             const lp = { x: ball.position.x, z: ball.position.z };
             const m1 = avoidTable(lp, ROOM_L.table ? ROOM_L.table.keep + 0.12 : 0);
             const m2 = avoidBed(lp, 0);
-            if (m1 || m2) { ball.position.x = lp.x; ball.position.z = lp.z; }
+            const m3 = avoidFish(lp, ROOM_L.fish ? ROOM_L.fish.keep + 0.12 : 0);
+            if (m1 || m2 || m3) { ball.position.x = lp.x; ball.position.z = lp.z; }
           }
           // バウンス後の最終位置を追跡先に反映
           const landX = ball.position.x;
@@ -2671,7 +3153,8 @@ function onThrowClick(e) {
                 petGroup.userData.armR.add(ball);
                 // ボールを床に戻すまで、右うでを上げたままにする
                 // （以前は、手足を元に戻す動きにすぐ打ち消されて、上げた腕が下がっていた）
-                petArmHold = { x: -2.2, z: 0 };
+                // うでは 少し外へ開く（まっすぐ前へ上げると、ボールが鼻と口を かくしてしまう）
+                petArmHold = { x: -2.2, z: 0.3 };
               }
               petJump();
 
@@ -2729,21 +3212,29 @@ function onThrowClick(e) {
 }
 
 // おやつ3D演出
-let snackMesh = null;
-function showSnack3D() {
-  if (snackMesh) { petGroup.remove(snackMesh); snackMesh = null; }
+// ===== おやつ =====
+// ちゃぶ台（冬は こたつ）があるときは、おやつを その上に出す。ペットは自分の席まで歩いて行き、座って食べる。
+// 続けて押した分は 3つまで ためておいて、1つずつ食べる。おふろ・おでかけ などで手が空いていない間は、おやつは ちゃぶ台の上で待つ。
+// ちゃぶ台が無いとき（?furniture=old）は、今までどおり 手もとに出して その場で食べる（showSnackAtHand）
+let snackMesh = null;        // 出ている おやつ（ケーキ）
+let snackQueue = 0;          // まだ食べ終わっていない おやつ の数（いま食べている分も含む。3つまで）
+let snackEatT = -1;          // 食べはじめてからの秒（-1 = 食べていない）
+let snackBites = 0;          // かじった回数
+let snackPop = 0;            // 出てきてからの 大きくなり具合（0〜1）
+let snackSize = 1;           // かじって小さくなった 今の大きさ（1 = まるごと）
+let petEatSeat = false;      // ちゃぶ台の席に座って食べている（食べ終わって立つまで）
+const SNACK_BITES = [0.7, 1.4, 2.1];      // 食べはじめてから、ひとくちずつ かじる時刻（秒）
+const SNACK_DONE = 2.5;                   // 1つ 食べ終わる時刻（秒）
+const SNACK_LEFT = [1, 0.72, 0.42, 0.01]; // かじった回数ごとの、残りの大きさ
 
-  // ペットをカメラ方向（正面）に向ける
-  const faceAngle = Math.atan2(
-    camera.position.x - petGroup.position.x,
-    camera.position.z - petGroup.position.z
-  );
-  petYawTarget = faceAngle; // パッと向かず、向き直る
-  // 移動を止めて正面を維持
-  PET.targetX = PET.x;
-  PET.targetY = PET.y;
+function snackUsesTable() { return !!(ROOM_L && ROOM_L.table && ROOM_L.seat && ROOM_L.snack); }
+// ペットが、ちゃぶ台の 自分の席にいるか
+function petAtTableSeat() {
+  const S = ROOM_L && ROOM_L.seat;
+  return !!S && !!petGroup && Math.hypot(petGroup.position.x - S.x, petGroup.position.z - S.z) < 0.08;
+}
 
-  // ケーキをペットの手の横に配置（petGroupの子として追加）
+function makeSnackCake() {
   const group = new THREE.Group();
   const cake = new THREE.Mesh(
     new THREE.CylinderGeometry(0.08, 0.1, 0.07, 12),
@@ -2763,6 +3254,109 @@ function showSnack3D() {
   );
   berry.position.set(0, 0.1, 0);
   group.add(berry);
+  return group;
+}
+
+// ちゃぶ台の上に、おやつを1つ出す
+function spawnTableSnack() {
+  const S = ROOM_L.snack;
+  snackMesh = makeSnackCake();
+  snackMesh.position.set(S.x, S.y, S.z);
+  snackMesh.scale.setScalar(0.01);
+  snackPop = 0; snackSize = 1; snackBites = 0;
+  roomGroup.add(snackMesh);
+  if (typeof SFX !== 'undefined') SFX.play('pop'); // 出てきたときに「ぽん」
+}
+
+function showSnack3D() {
+  if (!snackUsesTable()) { showSnackAtHand(); return; }
+  removePetProps(); // 本やジョウロを持っていたら、置いてから食べに行く
+  snackQueue = Math.min(3, snackQueue + 1);
+  if (!snackMesh) spawnTableSnack();
+}
+
+// 毎コマ: おやつが ちゃぶ台の上にある間、ペットを席へ向かわせ、着いたら座らせて、ひとくちずつ食べさせる
+function updateSnack(dt) {
+  if (!snackUsesTable()) return;
+  // おやつの大きさ: 出てきたときに ぽん と大きくなり、かじるたびに小さくなる
+  if (snackMesh) {
+    snackPop = Math.min(1, snackPop + dt / 0.3);
+    snackSize += (SNACK_LEFT[snackBites] - snackSize) * (1 - Math.exp(-dt * 14));
+    snackMesh.scale.setScalar(Math.max(0.01, snackPop * snackPop * (3 - 2 * snackPop) * snackSize));
+  }
+  // 食べている途中で ほかの動き（おふろ・おでかけ など）が始まったら、食べるのを やめる。かじりかけの おやつは、そのまま待つ
+  if (petEatSeat && PET.state !== 'eat') {
+    petEatSeat = false;
+    snackEatT = -1;
+  }
+  if (!snackQueue) return;
+  if (snackEatT < 0) {
+    // まだ食べはじめていない: 手が空いたら、席へ向かう
+    if (PET.delivering || playMode || bathGroup || (typeof pettingMode !== 'undefined' && pettingMode)
+        || petBedT > 0 || petKotatsuT > 0 || !petGroup.visible || performance.now() < petScriptedUntil) return;
+    const S = ROOM_L.seat, atSeat = petAtTableSeat();
+    if (PET.state === 'idle' || PET.state === 'wander') {
+      if (!atSeat) { PET.targetX = S.x / 5 + 0.5; PET.targetY = S.z / 5 + 0.5; return; }
+    } else if (!(PET.state === 'sitting' && atSeat)) {
+      return; // のび・はねる などの途中は、終わるのを待つ
+    }
+    // 席に着いた（か、もう座っていた）: ちゃぶ台に向かって座り、食べはじめる
+    petGroup.position.x = S.x;
+    petGroup.position.z = S.z;
+    PET.x = PET.targetX = S.x / 5 + 0.5;
+    PET.y = PET.targetY = S.z / 5 + 0.5;
+    petLastX = S.x; petLastZ = S.z;
+    petYawTarget = Math.atan2(ROOM_L.table.x - S.x, ROOM_L.table.z - S.z);
+    PET.state = 'eat';
+    PET.stateTimer = SNACK_DONE + 0.5;
+    PET.reaction = '😋';
+    PET.reactionTimer = 1.5;
+    petEatSeat = true;
+    snackEatT = 0;
+    return;
+  }
+  // 食べている: ひとくちずつ かじる（最初の ひとくち で「もぐもぐ」）
+  snackEatT += dt;
+  PET.stateTimer = Math.max(PET.stateTimer, 0.5); // 食べ終わるまで、座ったままでいる
+  let bites = 0;
+  for (let i = 0; i < SNACK_BITES.length; i++) if (snackEatT >= SNACK_BITES[i]) bites++;
+  if (bites > snackBites) {
+    snackBites = bites;
+    if (bites === 1 && typeof SFX !== 'undefined') SFX.play('munch');
+  }
+  if (snackEatT >= SNACK_DONE) {
+    if (snackMesh) { roomGroup.remove(snackMesh); snackMesh = null; }
+    snackQueue--;
+    if (snackQueue > 0) {
+      // 続けて もらっていたら、次の おやつが出て、そのまま食べる
+      spawnTableSnack();
+      snackEatT = 0.25;
+    } else {
+      // 食べ終わった: よろこんで、少し座ってから立つ
+      snackEatT = -1;
+      PET.reaction = '💕';
+      PET.reactionTimer = 2;
+      PET.stateTimer = 1.2;
+    }
+  }
+}
+
+// ちゃぶ台が無いとき: ペットの手もとに おやつを出して、その場で食べる
+function showSnackAtHand() {
+  if (snackMesh) { petGroup.remove(snackMesh); snackMesh = null; }
+
+  // ペットをカメラ方向（正面）に向ける
+  const faceAngle = Math.atan2(
+    camera.position.x - petGroup.position.x,
+    camera.position.z - petGroup.position.z
+  );
+  petYawTarget = faceAngle; // パッと向かず、向き直る
+  // 移動を止めて正面を維持
+  PET.targetX = PET.x;
+  PET.targetY = PET.y;
+
+  // ケーキをペットの手の横に配置（petGroupの子として追加）
+  const group = makeSnackCake();
 
   // 手の横（右手の位置）に配置
   group.position.set(0.4, 0.45, 0.15);
@@ -2996,7 +3590,277 @@ let visitorGroup = null;
 let visitorAnimating = false;
 let visitorStaying = false; // 手紙を渡したあと、しばらく部屋で一緒に過ごす
 
+// ── 届けに来たペットを かわいがる ──
+// いる間は、左上に「だれが来ているか」と「なでる・おやつ」のボタンを出す。ペットを じかに押しても なでられる。
+// かわいがると、おとなりが よろこび、送り主へ知らせが届く（mail.js の sendCare）。1回の訪問で、なでる・おやつ は1回ずつ。
+let visitorInfo = null;                          // いま来ているペットの送り主 { uid, ownerName, petName }
+let visitorCare = { pet: false, snack: false };  // この訪問で、もう したこと
+let visitorCareKind = '';                        // いま よろこんでいる わけ（pet / snack）
+let visitorCareUntil = 0;                        // よろこぶ動きを終える時刻
+let visitorBubble = null;                        // おとなりの頭の上に出す絵文字
+let visitorSnack = null;                         // おとなりに あげた、ちゃぶ台の上の おやつ { mesh, t, bites, pop, size }
+
+function showVisitorCard() {
+  const card = document.getElementById('visitorCard');
+  if (!card || !visitorInfo || !visitorInfo.uid) return;
+  const owner = visitorInfo.ownerName ? visitorInfo.ownerName + 'さんの ' : '';
+  document.getElementById('visitorCardName').textContent = owner + (visitorInfo.petName || 'おともだち') + 'が きているよ';
+  updateVisitorCard();
+  card.classList.add('show');
+  placeZoomBtn(); // 札が出ると、「もどる」の場所が変わることがある
+}
+function updateVisitorCard() {
+  [['pet', 'visitorPetBtn', 'なでる', 'なでたよ'], ['snack', 'visitorSnackBtn', 'おやつ', 'あげたよ']].forEach(([kind, id, before, after]) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.disabled = visitorCare[kind];
+    btn.querySelector('.label').textContent = visitorCare[kind] ? after : before;
+  });
+  placeZoomBtn(); // ボタンの文字（なでる → なでたよ）で 札の幅が変わる
+}
+function hideVisitorCard() {
+  const card = document.getElementById('visitorCard');
+  if (card) card.classList.remove('show');
+  placeZoomBtn();
+}
+
+// 届けに来たペットを かわいがる。kind: 'pet' = なでる / 'snack' = おやつをあげる
+function careVisitor(kind) {
+  if (!visitorGroup || !visitorStaying || !visitorInfo || !visitorInfo.uid || visitorCare[kind]) return;
+  visitorCare[kind] = true;
+  const snack = kind === 'snack';
+  // ちゃぶ台（冬は こたつ）があるときは、おやつを その上の おとなりの席の前に出す。おとなりは 席へ行って、座って食べる
+  const onTable = snack && snackUsesTable() && !!ROOM_L.vSeat;
+  visitorCareKind = onTable ? 'cheer' : kind;   // cheer = おやつが出たのを見て、はずんで よろこぶ（食べるのは 席に着いてから）
+  visitorCareUntil = performance.now() + (onTable ? 1100 : snack ? 2600 : 1800);
+  visitorBubble = snack ? '😋' : '💗';
+  if (onTable) spawnVisitorTableSnack();
+  else if (snack) spawnVisitorSnack();
+  else if (typeof SFX !== 'undefined') SFX.play('pop');
+  const name = visitorInfo.petName || 'おともだち';
+  showToast(snack ? name + 'に おやつを あげたよ！' : name + 'を なでたよ！');
+  if (typeof noteEvent === 'function') noteEvent(snack ? 'careGaveSnack' : 'careGavePet', { pet: name });
+  if (typeof sendCare === 'function') sendCare(kind, visitorInfo); // 送り主へ知らせる
+  updateVisitorCard();
+}
+
+// ちゃぶ台の上の、おとなりの席の前に、おやつ（ケーキ）を出す。食べるところは animate の おとなりの所で動かす
+function spawnVisitorTableSnack() {
+  const t = ROOM_L.table, V = ROOM_L.vSeat, d = Math.hypot(V.x - t.x, V.z - t.z) || 1;
+  const mesh = makeSnackCake();
+  mesh.position.set(t.x + (V.x - t.x) / d * 0.30, ROOM_L.snack.y, t.z + (V.z - t.z) / d * 0.30);
+  mesh.scale.setScalar(0.01);
+  roomGroup.add(mesh);
+  visitorSnack = { mesh, t: -1, bites: 0, pop: 0, size: 1 }; // t = 食べはじめてからの秒（-1 = まだ 席へ向かっている）
+  if (typeof SFX !== 'undefined') SFX.play('pop');
+}
+function removeVisitorSnack() {
+  if (visitorSnack) { roomGroup.remove(visitorSnack.mesh); visitorSnack = null; }
+}
+
+// ちゃぶ台が無いとき: おとなりの手もとに、おやつ（ケーキ）を出す。食べおわったら消す
+function spawnVisitorSnack() {
+  const group = new THREE.Group();
+  const cake = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.07, 12), new THREE.MeshLambertMaterial({ color: 0xfff8dc }));
+  cake.position.y = 0.035; group.add(cake);
+  const cream = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.03, 12), new THREE.MeshLambertMaterial({ color: 0xfffaf0 }));
+  cream.position.y = 0.07; group.add(cream);
+  const berry = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), new THREE.MeshLambertMaterial({ color: 0xe74c3c }));
+  berry.position.y = 0.1; group.add(berry);
+  group.position.set(0.4, 0.45, 0.15);
+  const owner = visitorGroup;
+  owner.add(group);
+  if (typeof SFX !== 'undefined') { SFX.play('pop'); setTimeout(() => SFX.play('munch'), 500); }
+  const t0 = performance.now();
+  (function grow(now) { // ぽんと出て、食べおわるころに小さくなって消える
+    const t = (now - t0) / 1000;
+    const s = t < 0.3 ? t / 0.3 : t > 2.0 ? Math.max(0, 1 - (t - 2.0) / 0.4) : 1;
+    group.scale.setScalar(Math.max(0.01, s));
+    if (t < 2.4) requestAnimationFrame(grow); else owner.remove(group);
+  })(t0);
+}
+
+// 画面で押した所が、その物（obj）に当たっているか
+function hitObject(e, obj) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(mouse, camera);
+  return ray.intersectObject(obj, true).length > 0;
+}
+// 画面で押した所が、届けに来たペットに当たっているか
+function hitVisitor(e) { return hitObject(e, visitorGroup); }
+
+// おとなりの頭の上に、よろこんでいる絵文字を出す
+function updateVisitorBubble() {
+  const el = document.getElementById('visitorReaction');
+  if (!el) return;
+  if (!visitorGroup || !visitorBubble || performance.now() > visitorCareUntil) { el.classList.remove('show'); return; }
+  if (el.textContent !== visitorBubble) el.textContent = visitorBubble;
+  const head = visitorGroup.userData.head;
+  if (head) head.getWorldPosition(reactionPos); else { reactionPos.copy(visitorGroup.position); reactionPos.y += 0.75; }
+  reactionPos.y += 0.5;
+  reactionPos.project(camera);
+  const x = Math.max(22, Math.min(roomW - 22, (reactionPos.x * 0.5 + 0.5) * roomW));
+  const y = (-reactionPos.y * 0.5 + 0.5) * roomH;
+  el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + Math.max(bubbleMinY(x, 18), y).toFixed(1) + 'px) translate(-50%, -100%)';
+  el.classList.add('show');
+}
+
 // 手紙（訪問ペットが持ってくる）
+// ===== おとなりとの おしゃべり =====
+// 届けに来たペットが部屋にいる間、ふたりが近くにいるときに、頭の上へ 点だけの吹き出しを かわりばんこに出す。
+// 何を話しているかは読めない（点が 1つずつ ともり、終わりに ？ ！ ♪ が付くことがある）
+let petTalk = null;          // いまの おしゃべり { who: 'pet' か 'visitor', left: 残りの ひとこと の数, t: この ひとこと が出てからの秒, mark: 終わりの記号 }
+let petTalkWait = 4;         // 次の おしゃべり を始めるまでの秒
+const TALK_LINE_SEC = 1.5;   // ひとこと を出しておく秒
+const TALK_GAP_SEC = 0.35;   // ひとこと と ひとこと の間の秒
+const TALK_MARKS = ['', '', '？', '！', '♪'];
+
+// いま、おしゃべり できるか: おとなりが部屋にいて、ふたりが近く、自分のペットが 立っている・座っている・金魚を のぞいている とき
+// （歩いている・眠っている・本を読んでいる・はねている・おふろ・ボール遊び・なでている間は、話さない）
+function petCanTalk() {
+  if (!visitorGroup || !visitorStaying || !petGroup || !petGroup.visible || typeof PET === 'undefined' || PET.delivering) return false;
+  if (playMode || bathGroup || (typeof pettingMode !== 'undefined' && pettingMode)) return false;
+  if (PET.state !== 'idle' && PET.state !== 'sitting' && PET.state !== 'fish') return false;
+  return Math.hypot(visitorGroup.position.x - petGroup.position.x, visitorGroup.position.z - petGroup.position.z) < 1.7;
+}
+
+// 吹き出しを、そのペットの頭の上に置く（on が false なら消す）。点は 0.2秒ごとに 1つずつ ともす
+function placePetTalk(el, group, on) {
+  if (!on) { el.classList.remove('show'); return; }
+  const lit = Math.min(3, Math.floor(petTalk.t / 0.2) + 1) + (petTalk.t > 0.75 ? 1 : 0); // ともす数（4 = 終わりの記号まで）
+  const key = lit + petTalk.mark;
+  if (el.dataset.key !== key) {
+    el.dataset.key = key;
+    const mark = el.lastElementChild;
+    if (mark.textContent !== petTalk.mark) mark.textContent = petTalk.mark;
+    for (let i = 0; i < 4; i++) el.children[i].classList.toggle('on', i < lit);
+  }
+  const head = group.userData.head;
+  if (head) head.getWorldPosition(reactionPos); else { reactionPos.copy(group.position); reactionPos.y += 0.75; }
+  reactionPos.y += 0.5;
+  reactionPos.project(camera);
+  const x = Math.max(40, Math.min(roomW - 40, (reactionPos.x * 0.5 + 0.5) * roomW));
+  const y = (-reactionPos.y * 0.5 + 0.5) * roomH - 6;
+  el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + Math.max(bubbleMinY(x, 40), y).toFixed(1) + 'px) translate(-50%, -100%)';
+  el.classList.add('show');
+}
+
+function updatePetTalk(dt) {
+  const elP = document.getElementById('petTalk'), elV = document.getElementById('visitorTalk');
+  if (!elP || !elV) return;
+  if (!petCanTalk()) {
+    // 話せなくなったら、吹き出しを消す。また話せるようになったら（歩いて着いた・座った・金魚ばちの前に立った）、1.2秒後に話しはじめる
+    petTalk = null;
+    petTalkWait = 1.2;
+    elP.classList.remove('show'); elV.classList.remove('show');
+    return;
+  }
+  if (!petTalk) {
+    petTalkWait -= dt;
+    if (petTalkWait > 0) { elP.classList.remove('show'); elV.classList.remove('show'); return; }
+    // 2〜4回 ひとこと ずつ、かわりばんこに話す。どちらから話しはじめるかは、くじ
+    petTalk = { who: Math.random() < 0.5 ? 'pet' : 'visitor', left: 2 + Math.floor(Math.random() * 3), t: 0, mark: TALK_MARKS[Math.floor(Math.random() * TALK_MARKS.length)] };
+  } else {
+    petTalk.t += dt;
+    if (petTalk.t >= TALK_LINE_SEC + TALK_GAP_SEC) {
+      petTalk.left--;
+      if (petTalk.left <= 0) {
+        petTalk = null;
+        petTalkWait = 2.5 + Math.random() * 3; // 次の おしゃべり までの間
+        elP.classList.remove('show'); elV.classList.remove('show');
+        return;
+      }
+      petTalk.who = petTalk.who === 'pet' ? 'visitor' : 'pet';
+      petTalk.t = 0;
+      petTalk.mark = TALK_MARKS[Math.floor(Math.random() * TALK_MARKS.length)];
+    }
+  }
+  // 気持ちの絵文字が出ている間は、そのペットの吹き出しは出さない（頭の上で重なるため）
+  const showing = petTalk.t < TALK_LINE_SEC;
+  placePetTalk(elP, petGroup, showing && petTalk.who === 'pet' && !PET.reaction);
+  placePetTalk(elV, visitorGroup, showing && petTalk.who === 'visitor' && !(visitorBubble && performance.now() <= visitorCareUntil));
+}
+
+// ===== 窓の外を通る、ほかの人のペット =====
+// 同じURLの だれかが メールを届けに出ると（mail.js が知らせる）、そのペットが 手紙を持って、窓の外を 右から左へ 小走りで通る。
+// ペットは、部屋のペットと同じ形を 小さな別の絵（passerGL）に描いて、窓の景色（window_view.js）の中に かさねる。
+// 自分あてのメールなら、通りすぎた あとに ドアから入ってくる（届け先には、出てから 5秒後に着く）
+const PASSER_SEC = 3.8;      // 窓を通り抜けるのに かかる秒
+const PASSER_PX = 256;       // ペットを描く絵の大きさ（たて・よこ）
+const PASSER_SIZE = 215;     // 景色の絵（512×366）の中での、その絵の大きさ
+let passerQueue = [];        // これから通るペット { color, animal }（3匹まで）
+let passer = null;           // いま通っているペット { group, t }
+let passerGL = null;         // ペットを描く道具 { renderer, scene, camera, amb, sun }
+
+function queueWindowPasser(color, animal) {
+  if (!windowSky || !windowSky.material.map || typeof WINDOW_VIEW === 'undefined' || passerQueue.length >= 3) return false;
+  passerQueue.push({ color: color || '#ffb347', animal: animal || 'bear' });
+  return true;
+}
+
+function startWindowPasser(next) {
+  if (!passerGL) {
+    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1);
+    renderer.setSize(PASSER_PX, PASSER_PX, false);
+    renderer.setClearColor(0x000000, 0);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+    camera.position.set(0, 0.8, 3.1);
+    camera.lookAt(0, 0.56, 0);
+    const amb = new THREE.AmbientLight(0xffffff, 0.78);
+    const sun = new THREE.DirectionalLight(0xffffff, 0.55);
+    sun.position.set(-1.5, 3, 2.5);
+    scene.add(amb); scene.add(sun);
+    passerGL = { renderer, scene, camera, amb, sun };
+  }
+  const g = buildVisitorPet(next.color, next.animal);
+  g.rotation.y = -1.0; // 左へ向かって歩く（顔が見えるよう、少し こちらを向く）
+  if (g.userData.letter) g.userData.letter.rotation.y = 0.9; // 手紙を こちらへ向ける
+  passerGL.scene.add(g);
+  passer = { group: g, t: 0 };
+  WINDOW_VIEW.layer = drawWindowPasser;
+}
+
+function updateWindowPasser(dt) {
+  if (!passer) {
+    if (!passerQueue.length) return;
+    try { startWindowPasser(passerQueue.shift()); } catch (e) { passerQueue = []; passer = null; return; } // 絵を用意できない端末では、通らせない
+  }
+  passer.t += dt;
+  if (passer.t >= PASSER_SEC) {
+    passerGL.scene.remove(passer.group);
+    passer.group.traverse((o) => { if (o.material && o.material.dispose) o.material.dispose(); });
+    passer = null;
+    if (!passerQueue.length) WINDOW_VIEW.layer = null;
+    return;
+  }
+  // 小走りの動き: 足を交互に振り、1歩ごとに はずんで、左右に少し ゆれる
+  const u = passer.group.userData, ph = passer.t * 11;
+  if (u.legL) { u.legL.rotation.x = Math.sin(ph) * 0.6; u.legR.rotation.x = -Math.sin(ph) * 0.6; }
+  passer.group.position.y = Math.abs(Math.sin(ph)) * 0.06;
+  passer.group.rotation.z = Math.sin(ph) * 0.04;
+  if (u.tailJoint) swayPetTail(u.tailJoint, u.tailType, passer.t * 6, true);
+  // 外の明るさに合わせる（夜は暗くする）
+  const info = WINDOW_VIEW.info(), dark = info ? info.dark : 0;
+  passerGL.amb.intensity = 0.78 * (1 - 0.62 * dark);
+  passerGL.sun.intensity = 0.55 * (1 - 0.8 * dark);
+  passerGL.renderer.render(passerGL.scene, passerGL.camera);
+}
+
+// 景色の絵の中に、通っているペットを描く（window_view.js が、家と木を描いた あとに呼ぶ）
+function drawWindowPasser(ctx, W, H) {
+  if (!passer || !passerGL) return;
+  const k = passer.t / PASSER_SEC;
+  const x = W + 10 - k * (W + PASSER_SIZE + 20); // 右の外から、左の外へ
+  const feet = H * 0.95;                          // 足もとの高さ（窓の下の ふちの近く）
+  ctx.fillStyle = 'rgba(40,50,80,0.16)';          // 足もとの かげ
+  ctx.beginPath(); ctx.ellipse(x + PASSER_SIZE / 2, feet, PASSER_SIZE * 0.2, PASSER_SIZE * 0.045, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.drawImage(passerGL.renderer.domElement, x, feet - PASSER_SIZE * 0.837, PASSER_SIZE, PASSER_SIZE);
+}
+
 function makeVisitorLetter() {
   const letter = new THREE.Group();
   const env = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.02), new THREE.MeshLambertMaterial({ color: 0xfff8dc }));
@@ -3010,13 +3874,16 @@ function makeVisitorLetter() {
 function buildVisitorPet(hexColor, animal) {
   const group = new THREE.Group();
   const c = parseInt(hexColor.replace('#', ''), 16) || 0xffb347;
-  // 送り主のどうぶつに CadKit で作った形があれば、その形で来る
-  // （どうぶつが分からない古いメールと、形のデータがまだ無いネコ・イヌは、下の今までの形で来る）
+  // 送り主のどうぶつに CadKit で作った形があれば、その形で来る（クマ・ネコ・イヌ）
+  // （どうぶつが分からない古いメールは クマで来る。形のデータを読み込めなかったときは、下の今までの形で来る）
   const built = buildPetFromModel(group, animal || 'bear', c);
   if (built) {
     group.userData.head = built.head;
     group.userData.legL = built.legL; // ちゃぶ台に座るとき、足を前へのばす
     group.userData.legR = built.legR;
+    if (built.tail) { group.userData.tailJoint = built.tail; group.userData.tailType = animal; } // 部屋にいる間、しっぽを ゆらす
+    group.userData.armL = built.armL; // おやつを食べるとき、両手を前へ出す
+    group.userData.armR = built.armR;
     // 自分のペットと同じく、腕を少し開いて立つ
     built.armL.rotation.z = -0.35;
     built.armR.rotation.z = 0.35;
@@ -3091,10 +3958,13 @@ function buildVisitorPet(hexColor, animal) {
   return group;
 }
 
-// 訪問ペットが来る演出
-function visitorPetArrive(petColor, petName, callback, petAnimal) {
-  if (visitorAnimating || !scene) return;
+// 訪問ペットが来る演出。info は 送り主（{ uid, ownerName, petName }）。来はじめたら true を返す（ほかのペットが来ている間は false）
+function visitorPetArrive(petColor, petName, callback, petAnimal, info) {
+  if (visitorAnimating || !scene) return false;
   visitorAnimating = true;
+  visitorInfo = info || null;
+  visitorCare = { pet: false, snack: false };
+  visitorBubble = null;
   const stayTimers = []; // しばらく部屋にいる間の予定（帰るときに消す）
   petLeaveBedNow(); // ベッドで眠っていたら、起きて出むかえる
 
@@ -3135,6 +4005,8 @@ function visitorPetArrive(petColor, petName, callback, petAnimal) {
     const vKeep = ROOM_L && ROOM_L.table ? ROOM_L.table.keep : 0;
     avoidTable(vt, vKeep);
     avoidBed(vt, 0);
+    const vFishKeep = ROOM_L && ROOM_L.fish ? ROOM_L.fish.keep : 0;
+    avoidFish(vt, vFishKeep);
     const targetX = vt.x;
     const targetZ = vt.z;
     const startX = visitorGroup.position.x;
@@ -3146,6 +4018,7 @@ function visitorPetArrive(petColor, petName, callback, petAnimal) {
       visitorGroup.position.x = startX + (targetX - startX) * t;
       visitorGroup.position.z = startZ + (targetZ - startZ) * t;
       avoidTable(visitorGroup.position, vKeep - 0.02);
+      avoidFish(visitorGroup.position, vFishKeep - 0.02);
       visitorGroup.position.y = Math.abs(Math.sin(t * Math.PI * 5)) * 0.04;
       // 自分のペットの方を向く
       visitorGroup.lookAt(petGroup.position.x, 0, petGroup.position.z);
@@ -3218,8 +4091,12 @@ function visitorPetArrive(petColor, petName, callback, petAnimal) {
     // すぐには帰らず、しばらく部屋で一緒に過ごす
     // （animate()内で自分のペットに付いて歩く・一緒におやつ・ボール追いかけ）
     visitorStaying = true;
+    petTalk = null;
+    petTalkWait = 4; // 最初の おしゃべり は、いっしょに座ってから（座らない回は 4秒後）
+    showVisitorCard(); // だれが来ているかと、なでる・おやつ のボタンを出す
     showToast('しばらく あそんでいく みたいだよ！');
     // いる間の予定（60秒）: 3秒後に、いっしょに ちゃぶ台（冬は こたつ）に座る → 22秒後と40秒後に、いっしょに跳ねて遊ぶ → 帰る。
+    // 金魚ばちがあるときは、27秒後に、いっしょに金魚を のぞく。
     // 自分のペットが ほかのこと（おふろ・おでかけ・ボール遊び・眠りなど）をしている間は、その回をとばす
     const free = () => visitorStaying && typeof PET !== 'undefined' && !PET.delivering && !playMode
       && !(typeof pettingMode !== 'undefined' && pettingMode) && !bathGroup && !petProp && !floorProp
@@ -3231,6 +4108,7 @@ function visitorPetArrive(petColor, petName, callback, petAnimal) {
         PET.reactionTimer = 1.5;
       }
     }, 3000));
+    stayTimers.push(setTimeout(() => { if (free()) startFishVisit(); }, 27000));
     [22000, 40000].forEach((ms) => stayTimers.push(setTimeout(() => {
       if (!free()) return;
       PET.targetX = PET.x;
@@ -3240,16 +4118,23 @@ function visitorPetArrive(petColor, petName, callback, petAnimal) {
       PET.reaction = '🎵';
       PET.reactionTimer = 2;
     }, ms)));
-    stayTimers.push(setTimeout(() => {
+    // 帰る時刻になっても、おやつが残っていたら、食べ終わるまで待つ（長くても 8秒）
+    let waited = 0;
+    const leave = () => {
+      if (visitorSnack && waited < 16) { waited++; stayTimers.push(setTimeout(leave, 500)); return; }
       visitorStaying = false;
+      hideVisitorCard();
       if (visitorGroup) visitorLeave();
-    }, 60000));
+    };
+    stayTimers.push(setTimeout(leave, 60000));
   }
 
   function visitorLeave() {
     // 座っていたら、立ってから帰る
     const vu = visitorGroup.userData;
     if (vu.legL) { vu.legL.rotation.x = 0; vu.legR.rotation.x = 0; }
+    if (vu.armL) { vu.armL.rotation.x = 0; vu.armR.rotation.x = 0; }
+    removeVisitorSnack(); // 食べ残しが あれば、片づける
     const doorX = -ROOM_SIZE / 2 + 0.3;
     const doorZ = 0.5;
     const startX = visitorGroup.position.x;
@@ -3261,6 +4146,7 @@ function visitorPetArrive(petColor, petName, callback, petAnimal) {
       const t = Math.min((now - startTime) / 1000, 1);
       visitorGroup.position.x = startX + (doorX - startX) * t;
       visitorGroup.position.z = startZ + (doorZ - startZ) * t;
+      if (ROOM_L && ROOM_L.fish) avoidFish(visitorGroup.position, ROOM_L.fish.keep - 0.02); // 金魚ばちの台を よけて歩く
       visitorGroup.position.y = Math.abs(Math.sin(t * Math.PI * 4)) * 0.04;
       visitorGroup.lookAt(doorX - 1, 0, doorZ);
       if (t < 1) {
@@ -3290,9 +4176,13 @@ function visitorPetArrive(petColor, petName, callback, petAnimal) {
     if (visitorGroup) { scene.remove(visitorGroup); visitorGroup = null; }
     visitorAnimating = false;
     visitorStaying = false;
+    visitorInfo = null;
+    hideVisitorCard();
+    removeVisitorSnack();
     stayTimers.forEach(clearTimeout); // いる間の予定が残っていたら消す
     // 自分のペットの位置をリセット
     petAdd.y = 0; // 頭の傾きは、animate が少しずつ戻す
     if (callback) callback();
   }
+  return true;
 }

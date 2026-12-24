@@ -35,6 +35,8 @@ const GESTURE_SEC = {
   sleep: 8.0,
   reading: 5.8,
   watering: 4.2,
+  fishLook: 4.5,     // 金魚ばちを のぞいている時間
+  fishFeed: 5.5,     // 金魚に えさをやっている時間
   play: 1.3,
 };
 
@@ -48,36 +50,50 @@ const MOOD_TABLE = [
   { min: 0,  label: 'ぷんぷん 😠' },
 ];
 
-// 日記テンプレート
-const DIARY_TEMPLATES = [
-  'きょうは ひなたぼっこ したにゃ。まどぎわが いちばん あったかい。',
-  'おやつ もらえて うれしかったにゃ〜。もっと ほしいにゃ。',
-  'なでなで してもらった！ のどが ゴロゴロ いっちゃう。',
-  'おふろに はいったにゃ... みずは にがてなのに...',
-  'あかいボールで あそんだにゃ！ たのしかった〜。',
-  'メールを とどけに いったにゃ。{to}さんの おうちは いいにおいがした。',
-  'きょうは だれも あそんでくれなかった... まどの そとを ずっと みてた。',
-  'ほんだなの うえに のぼろうとしたけど、とどかなかったにゃ...',
-  'おなか すいたにゃ〜。ボウルの まえで まってるにゃ。',
-  'ランプの ひかりが あったかくて、まるくなって ねちゃったにゃ。',
-  'しっぽを おいかけて ぐるぐる まわったにゃ。たのしい！',
-  'たかいところから おへやを みおろすのが すきにゃ。',
-  'まどから そらを みたにゃ。くもが ゆっくり ながれてた。',
-  'ラグの うえで ごろごろ したにゃ。きもちいい〜。',
-  'おおきく のびを したにゃ。からだが ぽきぽき いった。',
-  'ぴょんぴょん はねたにゃ！ たかく とべた きがする。',
-  'すわって ぼーっと してたにゃ。なにも かんがえない じかんも だいじ。',
-  'かべの とけいを じーっと みてたにゃ。はりが うごくの おもしろい。',
-  'きょうは いっぱい あるいたにゃ。おへやの すみずみまで たんけん。',
-  'うえきに みずを あげたかったけど、てが みじかくて とどかなかったにゃ。',
-  'ほんを よもうとしたけど、じが よめなかったにゃ... えほんが いいにゃ。',
-  'おふろの あとは からだが ぽかぽか するにゃ。すきじゃないけど。',
-  'ゆうやけが きれいだったにゃ。まどが オレンジいろに なった。',
-  'よるの そらに ほしが みえたにゃ。きらきら してた。',
-  'ほんだなから えほんを もってきて、ラグで ごろごろ よんだにゃ。',
-  'うえきさんに おみずを あげたにゃ。おおきく なってね。',
-  'せのびして まどの そとを みたにゃ。とりが とんでた！',
+// 日記は、本当にあった出来事から書く（以前は、決まった文から くじで選んでいたので、していないことも書いていた）。
+// 出来事は noteEvent() で PET.events にためておき、flushDiary() が 日記の1回分にまとめる。
+// 文の {e} は 文の終わり（どうぶつで変える）、{who} は 相手、{pet} は 相手のペット、{me} は 自分の名前、{sky} は 空の様子。
+const DIARY_LINES = {
+  // ほかの人との出来事
+  careGotPet: '{who}に、なでなで してもらった{e}。うれしかった{e}。',
+  careGotSnack: '{who}に、おやつを もらった{e}。おいしかった{e}。',
+  visitor: '{who}が、メールを とどけに きた{e}。いっしょに あそんだ{e}。',
+  careGavePet: 'あそびに きた {pet}が、なでなで してもらってた{e}。{me}も してほしかった{e}。',
+  careGaveSnack: 'あそびに きた {pet}が、おやつを もらってた{e}。{me}も ほしかった{e}。',
+  deliver: '{who}の おへやへ、メールを とどけに いった{e}。',
+  deliverAll: 'みんなの おへやへ、メールを とどけに いった{e}。',
+  bottle: 'ボトルメールを ながした{e}。だれに とどいたかな。',
+  // 世話をしてもらったこと
+  feed: 'おやつを もらった{e}。おいしかった{e}。',
+  pet: 'なでなで してもらった{e}。きもちよかった{e}。',
+  bath: 'おふろに はいった{e}。からだが ぽかぽかに なった{e}。',
+  play: 'ボールで あそんでもらった{e}。たのしかった{e}。',
+  // 自分で したこと
+  window: 'まどから そとを みた{e}。{sky}',
+  read: 'ほんだなの ほんを よんだ{e}。',
+  water: 'うえきに おみずを あげた{e}。',
+  bed: 'ベッドで ぐっすり ねた{e}。',
+  kotatsu: 'こたつで ごろごろ した{e}。あったかかった{e}。',
+  rug: 'カーペットの うえで ごろごろ した{e}。',
+  nap: 'すわったまま うとうと した{e}。',
+  hungry: 'おなかが すいて、ごはんの まえで まってた{e}。',
+  fishFeed: 'きんぎょに えさを あげた{e}。ぱくぱく たべてた{e}。',
+  fishLook: 'きんぎょを ながめた{e}。すいすい およいでた{e}。',
+};
+// 窓から見えた空の様子（window_view.js が知らせる 天気と時間帯）
+const DIARY_SKY = {
+  rain: 'あめが ふってた{e}。',
+  snow: 'ゆきが ふってた{e}。',
+  cloud: 'くもが いっぱい だった{e}。',
+  clear: { morning: 'あさの そらが きれい だった{e}。', day: 'いい おてんき だった{e}。', evening: 'ゆうやけが きれい だった{e}。', night: 'ほしが きらきら してた{e}。' },
+};
+// 日記に書く順番を決めるための組。1回分には、人との出来事を先に入れ、合わせて4つまで書く
+const DIARY_GROUPS = [
+  ['careGotPet', 'careGotSnack', 'visitor', 'careGavePet', 'careGaveSnack', 'deliver', 'deliverAll', 'bottle'],
+  ['feed', 'pet', 'bath', 'play'],
+  ['window', 'read', 'water', 'bed', 'kotatsu', 'rug', 'nap', 'hungry', 'fishFeed', 'fishLook'],
 ];
+const DIARY_WAIT_MS = 10 * 60 * 1000; // 出来事が、これだけ たまったままなら、日記に書く
 
 let petAnimFrame = null;
 
@@ -88,6 +104,9 @@ function initPet() {
     const s = JSON.parse(saved);
     Object.assign(PET, s);
   }
+  if (!Array.isArray(PET.diary)) PET.diary = [];
+  if (!Array.isArray(PET.events)) PET.events = [];       // まだ日記に書いていない出来事
+  if (!Array.isArray(PET.careSeen)) PET.careSeen = [];   // もう受け取った「かわいがってもらった知らせ」の番号（mail.js が使う）
   // セットアップから名前を読み取り
   const setup = localStorage.getItem('postpet_setup');
   if (setup) {
@@ -123,7 +142,7 @@ function petLoop(ts) {
   // その場でポーズする状態は移動で上書きしない
   // （伸び・跳ね・おやつ等が1フレームでwanderに戻される「一瞬で残像」バグの対策）
   const stationary = PET.state === 'sleep' || PET.state === 'lyingOnRug' || PET.state === 'sitting'
-    || PET.state === 'reading' || PET.state === 'watering'
+    || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'fish'
     || PET.state === 'stretch' || PET.state === 'hopping' || PET.state === 'eat' || PET.state === 'bath';
   // しきい値は3D側の到着判定(3D 0.05 = 論理座標 0.01)より大きくする。
   // 小さいと到着後の残差で永遠にwander扱いになる
@@ -141,7 +160,7 @@ function petLoop(ts) {
       PET.stateTimer = 0;
       // ポーズリセット（腹這い・読書・水やり・眠り等から戻す。小道具も片付ける）
       if ((PET.state === 'lyingOnRug' || PET.state === 'lookWindow' || PET.state === 'stretch' || PET.state === 'hopping' || PET.state === 'sitting'
-           || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'sleep')
+           || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'fish' || PET.state === 'sleep')
           && typeof resetPetPose === 'function') {
         resetPetPose();
       }
@@ -293,7 +312,7 @@ function drawMomo(ctx, cx, cy, size, dir) {
 // ユーザーアクション
 function petAction(action) {
   if (PET.delivering) {
-    showToast('ミハルは おでかけちゅう だよ');
+    showToast(PET.name + 'は おでかけちゅう だよ');
     return;
   }
   // おけが出てから片付くまでは、ほかのことをさせない（おゆにしずんだ姿のまま、おふろを終わらせる）
@@ -312,20 +331,30 @@ function petAction(action) {
   // 寝ている・ポーズ中なら必ず起き上がってから動作する
   const posing = PET.state === 'sleep' || PET.state === 'lyingOnRug' || PET.state === 'sitting'
     || PET.state === 'stretch' || PET.state === 'hopping' || PET.state === 'lookWindow'
-    || PET.state === 'reading' || PET.state === 'watering';
-  if (posing) {
+    || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'fish';
+  // （ちゃぶ台の席に座っているときに おやつをもらったら、立たせずに そのまま食べさせる）
+  const eatInPlace = action === 'feed' && PET.state === 'sitting' && typeof snackUsesTable === 'function' && snackUsesTable() && petAtTableSeat();
+  if (posing && !eatInPlace) {
     wakeUpPet();
   }
   switch (action) {
     case 'feed':
       PET.hunger = Math.min(100, PET.hunger + 20);
       PET.happy = Math.min(100, PET.happy + 5);
-      PET.state = 'eat';
-      PET.stateTimer = GESTURE_SEC.eat;
-      PET.reaction = '😋';
-      PET.reactionTimer = 1.5;
+      if (typeof snackUsesTable === 'function' && snackUsesTable()) {
+        // おやつは ちゃぶ台（冬は こたつ）の上に出る。ペットは席まで歩いて行って、座って食べる（room.js の showSnack3D・updateSnack）
+        PET.reaction = '🍰';
+        PET.reactionTimer = 1.5;
+      } else {
+        // ちゃぶ台が無いときは、その場で食べる
+        PET.state = 'eat';
+        PET.stateTimer = GESTURE_SEC.eat;
+        PET.reaction = '😋';
+        PET.reactionTimer = 1.5;
+      }
       if (typeof showSnack3D === 'function') showSnack3D();
       showToast('おやつ あげたよ！');
+      noteEvent('feed');
       break;
     case 'pet':
       enterPettingMode();
@@ -337,6 +366,7 @@ function petAction(action) {
       PET.reactionTimer = 1.7;
       if (typeof showBath3D === 'function') showBath3D();
       showToast('おふろに はいるよ！');
+      noteEvent('bath');
       break;
     case 'play':
       if (typeof enterPlayMode === 'function') enterPlayMode();
@@ -358,9 +388,14 @@ function autoAction() {
   if (typeof playMode !== 'undefined' && playMode) return;
   // おけが出てから片付くまでは、ほかのしぐさを始めない（おふろの途中で歩いて行ってしまわないように）
   if (typeof bathGroup !== 'undefined' && bathGroup) return;
+  // ちゃぶ台の上に おやつが出ている間は、ほかのしぐさを始めない（食べに行く途中で、窓や本棚へ行ってしまわないように）
+  if (typeof snackQueue !== 'undefined' && snackQueue > 0) return;
+  // ベッドや こたつから出る途中（立ち上がるまでの 0.6秒ほど）は、次のしぐさを始めない。
+  // 途中で始めると、room.js が出る動きを切り上げるので、宙に浮いた高さから床へ パッと落ちて見える
+  if ((typeof petBedT !== 'undefined' && petBedT > 0) || (typeof petKotatsuT !== 'undefined' && petKotatsuT > 0)) return;
   // 寝ている/横になっている/読書・水やり中なら何もしない（stateTimerで自然に起きるのを待つ）
   if (PET.state === 'sleep' || PET.state === 'lyingOnRug' || PET.state === 'sitting'
-    || PET.state === 'reading' || PET.state === 'watering') return;
+    || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'fish') return;
   // 前のポーズをリセット
   if (typeof petGroup !== 'undefined' && petGroup && petGroup.userData.armL) {
     petGroup.rotation.x = 0;
@@ -394,6 +429,7 @@ function autoAction() {
       PET.targetY = PET.y;
       PET.state = 'lyingOnRug';
       PET.stateTimer = GESTURE_SEC.lyingOnRug;
+      noteEvent('rug');
       if (typeof petFaceOnRug === 'function') petFaceOnRug('lyingOnRug'); // ちゃぶ台に沿って寝転がる
       PET.reaction = '😴';
       PET.reactionTimer = 1.7;
@@ -440,9 +476,13 @@ function autoAction() {
     PET.targetY = PET.y;
     PET.state = 'sleep';
     PET.stateTimer = GESTURE_SEC.sleep;
+    noteEvent('nap');
     // 眠っている間は、ずっと 💤 を出しておく
     PET.reaction = '💤';
     PET.reactionTimer = GESTURE_SEC.sleep;
+  } else if (r >= 0.88 && r < 0.94) {
+    // 金魚ばちを のぞきに行く。その日の最初は、えさをやる（room.js の startFishVisit）
+    if (typeof startFishVisit === 'function') startFishVisit();
   }
 }
 
@@ -478,21 +518,77 @@ function updateUI() {
 
 // 保存
 function savePet() {
-  const { x, y, targetX, targetY, hunger, clean, happy, diary, name } = PET;
-  localStorage.setItem('postpet_state', JSON.stringify({ x, y, targetX, targetY, hunger, clean, happy, diary, name }));
+  const { x, y, targetX, targetY, hunger, clean, happy, diary, name, events, careSeen, fishFed } = PET; // fishFed = 金魚に えさをやった日
+  localStorage.setItem('postpet_state', JSON.stringify({ x, y, targetX, targetY, hunger, clean, happy, diary, name, events, careSeen, fishFed }));
   localStorage.setItem('postpet_lastSave', Date.now().toString());
 }
 
 // 日記
-function autoWriteDiary() {
-  const tmpl = DIARY_TEMPLATES[Math.floor(Math.random() * DIARY_TEMPLATES.length)];
-  const entry = {
-    date: new Date().toLocaleString('ja-JP'),
-    text: tmpl.replace('{to}', 'だれか'),
-  };
-  PET.diary.unshift(entry);
-  if (PET.diary.length > 20) PET.diary.pop();
+// 出来事を1つ ためる。kind は DIARY_LINES の名前。data は { who, pet, sky, part }（要るものだけ）。
+// まだ日記に書いていない 同じ出来事（同じ相手）が あれば、重ねて ためない。
+function noteEvent(kind, data) {
+  if (!DIARY_LINES[kind]) return;
+  if (!Array.isArray(PET.events)) PET.events = [];
+  const d = data || {};
+  const ev = { t: Date.now(), k: kind };
+  ['who', 'pet', 'sky', 'part'].forEach((f) => { if (d[f]) ev[f] = String(d[f]).slice(0, 60); });
+  if (PET.events.some((o) => o.k === ev.k && (o.who || '') === (ev.who || '') && (o.pet || '') === (ev.pet || ''))) return;
+  PET.events.push(ev);
+  if (PET.events.length > 30) PET.events.shift();
   savePet();
+}
+
+// 日記の文の終わり。どうぶつで変える（ネコ = にゃ、イヌ = わん、クマ = よ）
+function diaryEnding() {
+  let animal = 'bear';
+  try { animal = (JSON.parse(localStorage.getItem('postpet_setup') || '{}').animal) || 'bear'; } catch (e) { /* クマのまま */ }
+  return animal === 'cat' ? 'にゃ' : animal === 'dog' ? 'わん' : 'よ';
+}
+
+// 出来事1つを、日記の文にする
+function diaryLine(ev, e) {
+  let sky = '';
+  if (ev.k === 'window' && ev.sky) {
+    const s = DIARY_SKY[ev.sky];
+    sky = typeof s === 'string' ? s : (s && (s[ev.part] || s.day)) || '';
+  }
+  return DIARY_LINES[ev.k]
+    .replace('{sky}', sky)
+    .replace(/\{who\}/g, ev.who || 'だれか')
+    .replace(/\{pet\}/g, ev.pet || 'おともだち')
+    .replace(/\{me\}/g, PET.name)
+    .replace(/\{e\}/g, e);
+}
+
+// たまった出来事を、日記の1回分にまとめて書く。書いたら true。
+// force を付けないときは、いちばん古い出来事が DIARY_WAIT_MS より前のときだけ書く（1つ起きるたびに 1回分を書かないため）
+function flushDiary(force) {
+  const evs = Array.isArray(PET.events) ? PET.events : [];
+  if (evs.length === 0) return false;
+  if (!force && Date.now() - evs[0].t < DIARY_WAIT_MS) return false;
+  // 人との出来事 → 世話 → 自分でしたこと の順に、合わせて4つまで選ぶ。書くときは、起きた順に並べる
+  const picked = [];
+  const limits = [3, 2, 2];
+  DIARY_GROUPS.forEach((kinds, g) => {
+    evs.filter((ev) => kinds.includes(ev.k)).slice(-limits[g]).forEach((ev) => { if (picked.length < 4) picked.push(ev); });
+  });
+  picked.sort((a, b) => a.t - b.t);
+  const e = diaryEnding();
+  PET.diary.unshift({
+    date: new Date().toLocaleString('ja-JP'),
+    text: picked.map((ev) => diaryLine(ev, e)).join(''),
+  });
+  if (PET.diary.length > 20) PET.diary.pop();
+  PET.events = [];
+  savePet();
+  // メールの欄で「ひみつ日記」を開いていたら、すぐ出す
+  if (typeof currentTab !== 'undefined' && currentTab === 'diary' && typeof renderMailList === 'function') renderMailList();
+  return true;
+}
+
+// 1分ごとに呼ばれる。出来事が たまっていれば、日記に書く
+function autoWriteDiary() {
+  flushDiary(false);
 }
 
 let diaryPage = 0;
@@ -501,6 +597,7 @@ function showDiary() {
   // 遊ぶ/なでるモード中なら自動で解除してから日記を開く
   if (typeof playMode !== 'undefined' && playMode) exitPlayMode();
   if (typeof pettingMode !== 'undefined' && pettingMode) exitPettingMode();
+  flushDiary(true); // たまっている出来事を、先に日記へ書く
   diaryPage = 0;
   renderDiaryPage();
   document.getElementById('diaryOverlay').classList.add('show');
@@ -561,6 +658,8 @@ function startDelivery(to, callback) {
   // 3D演出: ドアに歩いて出ていく
   if (typeof deliveryWalkToDoor === 'function') {
     deliveryWalkToDoor(() => {
+      // 部屋を出たことを、同じURLの人に知らせる（その人たちの窓の外を、このペットが通る。mail.js の markPetOut）
+      if (typeof markPetOut === 'function') markPetOut();
       // 出ていった後にオーバーレイ表示
       const overlay = document.getElementById('deliveryOverlay');
       const text = document.getElementById('deliveryText');
@@ -575,10 +674,10 @@ function startDelivery(to, callback) {
 
       setTimeout(() => {
         text.textContent = `${PET.name}が かえってきた！`;
-        PET.diary.unshift({
-          date: new Date().toLocaleString('ja-JP'),
-          text: `${to}さんの おうちに メールを とどけにいったにゃ。おへやが きれいだったにゃ〜。`,
-        });
+        // 日記に書く出来事（あて先が「みんな」「だれか」のときは、文を変える）
+        if (to === 'みんな') noteEvent('deliverAll');
+        else if (to === 'だれか') noteEvent('bottle');
+        else noteEvent('deliver', { who: to + 'さん' });
       }, 3500);
 
       setTimeout(() => {
@@ -604,12 +703,13 @@ let petStrokes = 0;
 let lastPetPos = null;
 
 function enterPettingMode() {
-  if (PET.delivering) { showToast('ミハルは おでかけちゅう だよ'); return; }
+  if (PET.delivering) { showToast(PET.name + 'は おでかけちゅう だよ'); return; }
   pettingMode = true;
   petStrokes = 0;
   lastPetPos = null;
   document.querySelector('.room-area').classList.add('petting');
-  document.getElementById('pettingBanner').style.display = 'block';
+  setBannerText('pettingBannerText', [PET.name + 'を', 'なでなでしてね！']); // 名前は、いまのペットの名前にする（前は「ミハル」と決め打ちだった）
+  document.getElementById('pettingBanner').classList.add('show');
   // マウス移動でなでなで検知
   const canvas = document.getElementById('roomCanvas');
   canvas.addEventListener('mousemove', onPettingMove);
@@ -620,7 +720,7 @@ function enterPettingMode() {
 function exitPettingMode() {
   pettingMode = false;
   document.querySelector('.room-area').classList.remove('petting');
-  document.getElementById('pettingBanner').style.display = 'none';
+  document.getElementById('pettingBanner').classList.remove('show');
   const canvas = document.getElementById('roomCanvas');
   canvas.removeEventListener('mousemove', onPettingMove);
   canvas.removeEventListener('touchmove', onPettingTouch);
@@ -630,7 +730,7 @@ function exitPettingMode() {
     PET.happy = Math.min(100, PET.happy + bonus);
     updateUI();
     savePet();
-    showToast(`${petStrokes}回 なでなでした！ ミハル うれしそう ❤️`);
+    showToast(`${petStrokes}回 なでなでした！ ${PET.name} うれしそう ❤️`);
   }
 }
 
@@ -682,6 +782,7 @@ function onPettingMove(e) {
         } else if (petStrokes === 5) {
           PET.reaction = '❤️';
           PET.reactionTimer = 1.5;
+          noteEvent('pet'); // 5回なでてもらったら、日記に書く
           // ゴロン！
           if (typeof petRollOver === 'function') petRollOver();
         } else if (petStrokes > 5 && petStrokes % 3 === 0) {
@@ -739,9 +840,28 @@ function wakeUpPet() {
 }
 
 // トースト
+let toastTimer = null;
 function showToast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg;
+  placeToast(t);
   t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 2000);
+  // 続けて出したときは、前の「消す予約」を取り消す（前は、あとから出した知らせが 早く消えていた）
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.classList.remove('show'); toastTimer = null; }, 2000);
+}
+// スマホ（たて向き）では、知らせを 下のボタンのすぐ上に出す。ボール遊び・なでる の知らせが出ていれば その上、メールの画面では 下の切り替えのすぐ上。
+// パソコンと スマホの横向きは、場所を CSS で決めているので、ここでは何もしない
+function placeToast(t) {
+  const phone = window.matchMedia && window.matchMedia('(max-width: 768px)').matches && !window.matchMedia('(max-width: 900px) and (orientation: landscape)').matches;
+  if (!phone) { t.style.bottom = ''; return; }
+  const nav = document.getElementById('mobileNav'), mail = document.querySelector('.mail-panel');
+  let top = nav && nav.getClientRects().length ? nav.getBoundingClientRect().top : window.innerHeight;
+  if (!(mail && mail.classList.contains('mobile-show'))) {
+    ['.actions', '#playBanner', '#pettingBanner'].forEach((sel) => {
+      const el = document.querySelector(sel);
+      if (el && el.getClientRects().length) top = Math.min(top, el.getBoundingClientRect().top);
+    });
+  }
+  t.style.bottom = Math.round(window.innerHeight - top + 8) + 'px';
 }

@@ -92,6 +92,17 @@ let inboxInitialized = false; // 初回ロード完了フラグ
 const PRESENCE_BEAT_MS = 3 * 60 * 1000;
 const PRESENCE_ALIVE_MS = 7 * 60 * 1000;
 let roomUsers = [];          // 同じURLの人（自分を除く）: { id, petName, ownerName, petAnimal, petColor, lastSeenMs, online }
+// ── 窓の外を通るペット ──
+// メールを届けに出たとき、自分の登録（users/{自分}）の outAt に その時刻を書く（markPetOut）。だれに届けに行ったかは書かない。
+// 同じURLの人は、だれかの outAt が変わったのを見て、そのペットを 窓の外に歩かせる（room.js の queueWindowPasser）
+const petOutSeen = {};       // 人ごとの、前に見た outAt
+let petOutReady = false;     // 最初の一覧を読み終えたか（開いた時点で入っていた outAt では、歩かせない）
+async function markPetOut() {
+  if (!myRoom || !myUserId) return;
+  try {
+    await db.collection('users').doc(myUserId).update({ outAt: firebase.firestore.FieldValue.serverTimestamp() });
+  } catch (e) { /* 書けなくても、メールは届ける */ }
+}
 let lastPresenceBeat = 0;    // 最後に lastSeen を書いた時刻
 let presenceStarted = false;
 
@@ -195,6 +206,8 @@ function startInboxListener() {
         // 初回ロード完了
         inboxInitialized = true;
         console.log('[PostPet] 受信箱初期化完了:', MAIL_STORE.inbox.length, '件');
+        // 画面を閉じている間に届いていた「かわいがってもらった知らせ」を受け取る（日記に書く。画面の知らせは出さない）
+        MAIL_STORE.inbox.forEach((m) => { if (m.care && (!myRoom || m.room === myRoom)) receiveCare(m.id, m, false); });
         renderMailList();
         return;
       }
@@ -206,6 +219,11 @@ function startInboxListener() {
           console.log('[PostPet] 新着検出:', msg.fromPetName, 'fromPet:', msg.fromPet);
           // 今のクラスルーム以外からのメールは演出・通知しない
           const sameRoom = !myRoom || msg.room === myRoom;
+          // 「かわいがってもらった知らせ」は、メールではないので、ペットが届けに来る演出は しない
+          if (msg.care) {
+            if (sameRoom) receiveCare(change.doc.id, msg, true);
+            return;
+          }
           if (!msg.fromPet && sameRoom) {
             showToast(msg.bottle
               ? '🍾 ' + (msg.fromPetName || msg.from) + 'が ボトルメールを とどけてきたよ！'
@@ -213,13 +231,18 @@ function startInboxListener() {
             if (typeof SFX !== 'undefined') SFX.play('mail');
             console.log('[PostPet] visitorPetArrive呼び出し:', typeof visitorPetArrive);
             if (typeof visitorPetArrive === 'function') {
-              visitorPetArrive(msg.fromPetColor, msg.fromPetName, () => {
+              // 送り主を渡しておく（来たペットを かわいがったときに、送り主へ知らせるため）
+              const came = visitorPetArrive(msg.fromPetColor, msg.fromPetName, () => {
                 console.log('[PostPet] 訪問演出完了');
                 if (typeof PET !== 'undefined') {
                   PET.reaction = '📨';
                   PET.reactionTimer = 1.7;
                 }
-              }, msg.fromPetAnimal);
+              }, msg.fromPetAnimal, { uid: msg.from, ownerName: msg.fromOwnerName || '', petName: msg.fromPetName || '' });
+              // 本当に部屋へ来たときだけ、日記に書く
+              if (came && typeof noteEvent === 'function') {
+                noteEvent('visitor', { who: (msg.fromOwnerName ? msg.fromOwnerName + 'さんの ' : '') + (msg.fromPetName || 'ペット') });
+              }
             }
           }
         }
@@ -227,6 +250,72 @@ function startInboxListener() {
 
       renderMailList();
     });
+}
+
+// ── 届けた先で かわいがってもらう ──
+// メールを届けに来たペットを、受け取った人が なでたり おやつをあげたりすると（room.js の careVisitor）、
+// 送り主の受信箱に「かわいがってもらった知らせ」（care: 'pet' か 'snack'）が届く。
+// 送り主の側では、自分のペットからの知らせとして出し、日記にも書く。
+
+// かわいがってくれた人の呼び方（名前が無いときは、ペットの名前で呼ぶ）
+function careGiverLabel(ownerName, petName) {
+  return ownerName ? ownerName + 'さん' : (petName || 'だれか') + 'の かいぬしさん';
+}
+
+// 届けに来たペットを かわいがったことを、送り主に知らせる。kind: 'pet' = なでた / 'snack' = おやつをあげた。info は 送り主 { uid, petName }
+async function sendCare(kind, info) {
+  if (!myUserId || !info || !info.uid || info.uid === myUserId) return false;
+  const snack = kind === 'snack';
+  const me = careGiverLabel(myOwnerName, myPetName);
+  const data = {
+    from: myUserId,
+    fromPetName: myPetName || '',
+    fromPetColor: myPetColor || '',
+    fromPetAnimal: myPetAnimal || '',
+    fromOwnerName: myOwnerName || '',
+    to: info.uid,
+    toPetName: info.petName || '',
+    room: myRoom || '',
+    subject: me + 'に ' + (snack ? 'おやつを もらったよ！' : 'なでてもらったよ！'),
+    body: me + 'の おへやに メールを とどけたら、' + (snack ? 'おやつを もらったよ。おいしかった！' : 'なでなで してもらったよ。うれしかった！'),
+    date: new Date().toISOString(),
+    read: false,
+    fromPet: false,
+    care: snack ? 'snack' : 'pet',
+  };
+  try {
+    await db.collection('users').doc(info.uid).collection('inbox').add(data);
+    return true;
+  } catch (e) {
+    console.error('かわいがった知らせの送信エラー:', e);
+    return false;
+  }
+}
+
+// 「かわいがってもらった知らせ」を受け取る。同じ知らせは1回だけ数える（番号を PET.careSeen に残す）。
+// live = いま届いた（画面に知らせを出して、ペットがよろこぶ）/ false = 閉じている間に届いていた（日記に書くだけ）
+function receiveCare(id, msg, live) {
+  if (typeof PET === 'undefined' || !id) return;
+  if (!Array.isArray(PET.careSeen)) PET.careSeen = [];
+  if (PET.careSeen.includes(id)) return;
+  PET.careSeen.push(id);
+  if (PET.careSeen.length > 60) PET.careSeen.shift();
+  const snack = msg.care === 'snack';
+  const who = careGiverLabel(msg.fromOwnerName, msg.fromPetName);
+  if (snack) PET.hunger = Math.min(100, PET.hunger + 10); // 届けた先で おやつを食べてきたので、おなかも ふくれる
+  PET.happy = Math.min(100, PET.happy + 5);
+  if (typeof noteEvent === 'function') noteEvent(snack ? 'careGotSnack' : 'careGotPet', { who });
+  if (live) {
+    showToast((snack ? '🍰 ' : '💗 ') + PET.name + 'が ' + who + 'に ' + (snack ? 'おやつを もらったよ！' : 'なでてもらったよ！'));
+    if (typeof SFX !== 'undefined') SFX.play('mail');
+    if (!PET.delivering) {
+      PET.reaction = snack ? '😋' : '💗';
+      PET.reactionTimer = 2.5;
+      if ((PET.state === 'idle' || PET.state === 'wander') && typeof petJump === 'function') petJump();
+    }
+  }
+  if (typeof updateUI === 'function') updateUI();
+  if (typeof savePet === 'function') savePet();
 }
 
 // メール送信
@@ -354,7 +443,9 @@ function renderMailList() {
   list.innerHTML = items.map((m, i) => {
     const ownerPrefix = m.fromOwnerName ? m.fromOwnerName + 'さんの' : '';
     // ボトルメールは、びんの絵で見分ける
-    const displayFrom = m.fromPet ? ('🧸 ' + (m.fromPetName || m.from))
+    // 「かわいがってもらった知らせ」は、自分のペットからの知らせとして出す
+    const displayFrom = m.care ? ('💗 ' + (myPetName || ''))
+      : m.fromPet ? ('🧸 ' + (m.fromPetName || m.from))
       : ((m.bottle ? '🍾 ' : '💌 ') + ownerPrefix + (m.fromPetName || m.from));
     const displayTo = m.toPetName || m.to;
     const dateStr = m.date ? new Date(m.date).toLocaleString('ja-JP') : '';
@@ -386,12 +477,14 @@ async function openMail(tab, index) {
     } catch (e) { /* ignore */ }
   }
 
-  const fromLabel = mail.fromPet ? '🧸' : (mail.bottle ? '🍾' : '💌');
-  const fromName = mail.fromPetName || mail.from;
+  const fromLabel = mail.care ? '💗' : mail.fromPet ? '🧸' : (mail.bottle ? '🍾' : '💌');
+  // 「かわいがってもらった知らせ」は、自分のペットからの知らせとして出す
+  const fromName = mail.care ? (myPetName || '') : (mail.fromPetName || mail.from);
   const dateStr = mail.date ? new Date(mail.date).toLocaleString('ja-JP') : '';
 
   const el = document.getElementById('diaryContent');
-  const petColor = safeColor(mail.fromPetColor);
+  // 色の丸は、知らせをくれたペットの色（「かわいがってもらった知らせ」は 自分のペットの色）
+  const petColor = safeColor(mail.care ? myPetColor : mail.fromPetColor);
   el.innerHTML = `
     <p style="margin-bottom:4px;font-size:18px"><strong>${esc(fromLabel)} ${esc(fromName)}さんから</strong></p>
     ${petColor ? `<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${petColor};margin-right:4px;vertical-align:middle;"></span>` : ''}
@@ -407,6 +500,8 @@ function switchTab(tab, btn) {
   currentTab = tab;
   document.querySelectorAll('.mail-tabs button').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
+  // 日記を開くときは、たまっている出来事を 先に日記へ書く（書いたときは、flushDiary が一覧を描き直す）
+  if (tab === 'diary' && typeof flushDiary === 'function' && flushDiary(true)) return;
   renderMailList();
 }
 
@@ -467,7 +562,15 @@ function loadUserList() {
         id: doc.id, petName: data.petName || '???', ownerName: data.ownerName || '',
         petAnimal: data.petAnimal || 'bear', petColor: data.petColor || '', lastSeenMs, leftFlag: data.online === false,
       });
+      // この人のペットが、いま メールを届けに出た（outAt が 前に見た値から変わった）なら、窓の外を通らせる
+      const oa = data.outAt;
+      const outMs = oa && typeof oa.toMillis === 'function' ? oa.toMillis() : (typeof oa === 'number' ? oa : 0);
+      if (petOutReady && outMs && (doc.id in petOutSeen) && outMs !== petOutSeen[doc.id] && typeof queueWindowPasser === 'function') {
+        queueWindowPasser(data.petColor, data.petAnimal);
+      }
+      petOutSeen[doc.id] = outMs;
     });
+    petOutReady = true;
     roomUsers.forEach((u) => {
       u.online = isOnline(u, now);
       const animalEmoji = u.petAnimal === 'cat' ? '🐱' : u.petAnimal === 'dog' ? '🐶' : '🐻';
