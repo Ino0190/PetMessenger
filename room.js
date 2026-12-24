@@ -3616,6 +3616,13 @@ function updateVisitorCard() {
     btn.disabled = visitorCare[kind];
     btn.querySelector('.label').textContent = visitorCare[kind] ? after : before;
   });
+  // 持ってきた手紙を、その場で読むボタン（スマホでは、メールの画面に切りかえなくても読める）
+  const readBtn = document.getElementById('visitorReadBtn');
+  if (readBtn && typeof visitUnread === 'function') {
+    const left = visitUnread().length;
+    readBtn.disabled = left === 0;
+    readBtn.querySelector('.label').textContent = left ? 'よむ' : 'よんだよ';
+  }
   placeZoomBtn(); // ボタンの文字（なでる → なでたよ）で 札の幅が変わる
 }
 function hideVisitorCard() {

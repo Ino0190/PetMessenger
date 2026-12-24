@@ -572,7 +572,7 @@ function noteEvent(kind, data) {
   const d = data || {};
   const ev = { t: Date.now(), k: kind };
   ['who', 'pet', 'sky', 'part'].forEach((f) => { if (d[f]) ev[f] = String(d[f]).slice(0, 60); });
-  noteLetterEvent(ev);
+  if (!d.guide) noteLetterEvent(ev); // 案内役が来たことは、日記にだけ書く
   if (PET.events.some((o) => o.k === ev.k && (o.who || '') === (ev.who || '') && (o.pet || '') === (ev.pet || ''))) return;
   PET.events.push(ev);
   if (PET.events.length > 30) PET.events.shift();

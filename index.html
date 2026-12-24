@@ -79,6 +79,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
 }
 /* 色が変わるのは、マウスを乗せられる機器だけ（指で押す機器では、押したあとも色が残ってしまうため） */
 @media (hover: hover) { .visitor-card button:hover:not(:disabled) { background: #ec4899; color: #fff; } }
+.visitor-card button.read:not(:disabled) { background: #ec4899; color: #fff; }
 .visitor-card button:disabled { background: rgba(255,255,255,0.22); color: rgba(255,255,255,0.8); cursor: default; }
 /* 天気のデータの出どころ（メールの欄の いちばん下） */
 .credit { margin-top: 8px; text-align: center; font-size: 12px; color: rgba(255,255,255,0.35); }
@@ -186,6 +187,9 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   cursor: pointer; transition: all 0.2s;
 }
 .send-btn:hover { background: #db2777; }
+/* 「だれかに てがみを かく」から来たときに、わたすURLの欄を 目立たせる */
+#roomUrlBox.look { animation: look 1s ease-in-out 4; }
+@keyframes look { 50% { border-color: #ec4899; box-shadow: 0 0 0 3px rgba(236,72,153,0.45); } }
 
 /* 日記モーダル */
 .diary-overlay {
@@ -200,6 +204,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   border-radius: 4px; padding: 28px 28px 28px 48px; max-width: 440px;
   width: 90%; box-shadow: 0 20px 60px rgba(0,0,0,0.4), inset 0 0 30px rgba(0,0,0,0.03);
   position: relative; border-left: 3px solid #e8a0a0;
+  max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; /* 長い手紙でも、下のボタンまで届くように */
 }
 /* 綴じ穴 */
 .diary-card::before {
@@ -369,6 +374,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
     <div class="visitor-card" id="visitorCard">
       <span class="visitor-name" id="visitorCardName"></span>
       <span class="visitor-btns">
+        <button type="button" class="read" id="visitorReadBtn" onclick="readVisitMail()"><span class="emoji">💌</span><span class="label">よむ</span></button>
         <button type="button" id="visitorPetBtn" onclick="careVisitor('pet')"><span class="emoji">🤚</span><span class="label">なでる</span></button>
         <button type="button" id="visitorSnackBtn" onclick="careVisitor('snack')"><span class="emoji">🍰</span><span class="label">おやつ</span></button>
       </span>
@@ -539,6 +545,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
 <script src="window_view.js"></script>
 <script src="room.js"></script>
 <script src="pet.js"></script>
+<script src="guide.js"></script>
 <script src="mail.js"></script>
 <script>
 // モバイルナビ切替
@@ -817,6 +824,9 @@ function confirmSetup() {
       deliveryReturn();
     }
   }, 800);
+  // 案内役のペットが、最初の一通を届けに来る
+  reserveGuide();
+  initGuide();
 }
 function showSetup() {
   const overlay = document.getElementById('setupOverlay');
@@ -835,9 +845,8 @@ function resetPet() {
   localStorage.removeItem('postpet_sent');
   localStorage.removeItem('postpet_letters');
   localStorage.removeItem('postpet_visitSeen');
-  // ウェルカムメールフラグもクリア（新しいペットで再送される）
+  localStorage.removeItem('postpet_draft');
   if (myUserId) {
-    localStorage.removeItem('postpet_welcomed_' + myUserId);
     // Firestoreの受信メールも全削除
     db.collection('users').doc(myUserId).collection('inbox').get().then(snapshot => {
       const batch = db.batch();
@@ -862,6 +871,7 @@ window.addEventListener('load', () => {
     initRoom();
     initPet();
     initMail();
+    initGuide();
   }
 });
 </script>
