@@ -15,7 +15,7 @@ const SFX = (() => {
   let ctx = null;      // 音を出す本体。最初にさわられたときに作る
   let master = null;   // 全体の音量
   let enabled = true;
-  try { enabled = localStorage.getItem('postpet_sound') !== 'off'; } catch (e) { /* ignore */ }
+  try { enabled = localStorage.getItem('petmessenger_sound') !== 'off'; } catch (e) { /* ignore */ }
   let stepAlt = false; // 足音を1歩ごとに少し違う高さにする
   const noiseCache = new WeakMap();
 
@@ -171,7 +171,7 @@ const SFX = (() => {
 
   function setEnabled(on) {
     enabled = !!on;
-    try { localStorage.setItem('postpet_sound', enabled ? 'on' : 'off'); } catch (e) { /* ignore */ }
+    try { localStorage.setItem('petmessenger_sound', enabled ? 'on' : 'off'); } catch (e) { /* ignore */ }
     if (enabled) {
       unlock();
       // 音が出るようになったことが分かるように、1回「ぽん」と鳴らす

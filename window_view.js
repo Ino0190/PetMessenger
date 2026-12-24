@@ -48,7 +48,7 @@
   async function loadWeather() {
     if (qWeather) { weather = PRESET[qWeather[1]]; weatherFrom = 'アドレスの指定'; return; }
     try {
-      const saved = JSON.parse(localStorage.getItem('postpet_weather') || 'null');
+      const saved = JSON.parse(localStorage.getItem('petmessenger_weather') || 'null');
       if (saved && typeof saved.code === 'number' && Date.now() - saved.t < KEEP_MS) { weather = fromCode(saved.code); weatherFrom = '前に読んだ天気（番号 ' + saved.code + '）'; return; }
     } catch (e) { /* こわれていたら、読み直す */ }
     try {
@@ -58,7 +58,7 @@
       const code = data && data.current && data.current.weather_code;
       if (typeof code !== 'number') return;
       weather = fromCode(code); weatherFrom = 'Open-Meteo（番号 ' + code + '）';
-      localStorage.setItem('postpet_weather', JSON.stringify({ t: Date.now(), code }));
+      localStorage.setItem('petmessenger_weather', JSON.stringify({ t: Date.now(), code }));
     } catch (e) { /* 読めないときは、晴れのままにする */ }
   }
 

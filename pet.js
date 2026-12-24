@@ -136,7 +136,7 @@ let petAnimFrame = null;
 
 function initPet() {
   // localStorageから復元
-  const saved = localStorage.getItem('postpet_state');
+  const saved = localStorage.getItem('petmessenger_state');
   if (saved) {
     const s = JSON.parse(saved);
     Object.assign(PET, s);
@@ -147,7 +147,7 @@ function initPet() {
   if (!PET.lastFriendAt) PET.lastFriendAt = Date.now();  // 最後に、ほかの人やペットとの出来事が あった時刻
   if (!Array.isArray(PET.careSeen)) PET.careSeen = [];   // もう受け取った「かわいがってもらった知らせ」の番号（mail.js が使う）
   // セットアップから名前を読み取り
-  const setup = localStorage.getItem('postpet_setup');
+  const setup = localStorage.getItem('petmessenger_setup');
   if (setup) {
     const cfg = JSON.parse(setup);
     PET.name = cfg.name || 'ミハル';
@@ -216,137 +216,6 @@ function petLoop(ts) {
   }
   petAnimFrame = requestAnimationFrame(petLoop);
 }
-
-function drawPet() {
-  if (!roomCtx) return;
-  // 部屋を再描画してからペットを上に描く
-  drawRoom();
-  const w = roomW / devicePixelRatio;
-  const h = roomH / devicePixelRatio;
-  const ctx = roomCtx;
-  const px = PET.x * w;
-  const py = PET.y * h;
-  const size = Math.min(w, h) * 0.24;
-  const bob = Math.sin(PET.bobPhase) * 3;
-
-  ctx.save();
-  ctx.translate(px, py + bob);
-
-  // 影
-  ctx.fillStyle = 'rgba(0,0,0,0.1)';
-  ctx.beginPath();
-  ctx.ellipse(0, size * 0.5, size * 0.5, size * 0.15, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // ペット本体（ピンクのクマ）
-  const s = PET.direction;
-  drawMomo(ctx, 0, 0, size, s);
-
-  // 状態表示
-  if (PET.state === 'sleep') {
-    ctx.font = `${size * 0.4}px sans-serif`;
-    ctx.fillText('💤', size * 0.3, -size * 0.6);
-  }
-  if (PET.state === 'eat') {
-    ctx.font = `${size * 0.35}px sans-serif`;
-    ctx.fillText('🍰', -size * 0.5, -size * 0.1);
-  }
-
-  // リアクション吹き出し
-  if (PET.reaction) {
-    ctx.font = `${size * 0.5}px sans-serif`;
-    ctx.textAlign = 'center';
-    const ry = -size * 0.9 + Math.sin(PET.bobPhase * 2) * 2;
-    ctx.fillText(PET.reaction, 0, ry);
-  }
-
-  ctx.restore();
-}
-
-
-// モモ（ピンクのクマ）を描画
-function drawMomo(ctx, cx, cy, size, dir) {
-  const r = size * 0.4;
-  // 耳
-  ctx.fillStyle = '#f8a4c8';
-  ctx.beginPath();
-  ctx.arc(cx - r * 0.7 * dir, cy - r * 0.9, r * 0.3, 0, Math.PI * 2);
-  ctx.arc(cx + r * 0.7 * dir, cy - r * 0.9, r * 0.3, 0, Math.PI * 2);
-  ctx.fill();
-  // 耳の内側
-  ctx.fillStyle = '#f472b6';
-  ctx.beginPath();
-  ctx.arc(cx - r * 0.7 * dir, cy - r * 0.9, r * 0.15, 0, Math.PI * 2);
-  ctx.arc(cx + r * 0.7 * dir, cy - r * 0.9, r * 0.15, 0, Math.PI * 2);
-  ctx.fill();
-  // 体
-  ctx.fillStyle = '#f8a4c8';
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + r * 0.4, r * 0.6, r * 0.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // 頭
-  ctx.fillStyle = '#f8a4c8';
-  ctx.beginPath();
-  ctx.arc(cx, cy - r * 0.2, r, 0, Math.PI * 2);
-  ctx.fill();
-  // 顔の白い部分
-  ctx.fillStyle = '#fce4ec';
-  ctx.beginPath();
-  ctx.ellipse(cx, cy - r * 0.05, r * 0.6, r * 0.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // 目
-  const eyeState = PET.state === 'sleep' ? 'closed' : 'open';
-  const ex = r * 0.25 * dir;
-  if (eyeState === 'open') {
-    ctx.fillStyle = '#333';
-    ctx.beginPath();
-    ctx.arc(cx - ex, cy - r * 0.2, r * 0.08, 0, Math.PI * 2);
-    ctx.arc(cx + ex, cy - r * 0.2, r * 0.08, 0, Math.PI * 2);
-    ctx.fill();
-    // ハイライト
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(cx - ex + r * 0.02, cy - r * 0.23, r * 0.03, 0, Math.PI * 2);
-    ctx.arc(cx + ex + r * 0.02, cy - r * 0.23, r * 0.03, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    ctx.strokeStyle = '#333';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(cx - ex - r * 0.06, cy - r * 0.2);
-    ctx.lineTo(cx - ex + r * 0.06, cy - r * 0.2);
-    ctx.moveTo(cx + ex - r * 0.06, cy - r * 0.2);
-    ctx.lineTo(cx + ex + r * 0.06, cy - r * 0.2);
-    ctx.stroke();
-  }
-  // 鼻
-  ctx.fillStyle = '#e91e63';
-  ctx.beginPath();
-  ctx.ellipse(cx, cy + r * 0.02, r * 0.07, r * 0.05, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // 口
-  ctx.strokeStyle = '#c2185b';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  if (PET.happy > 60) {
-    ctx.arc(cx, cy + r * 0.05, r * 0.12, 0.1, Math.PI - 0.1);
-  } else {
-    ctx.arc(cx, cy + r * 0.18, r * 0.1, Math.PI + 0.2, -0.2);
-  }
-  ctx.stroke();
-  // 手
-  ctx.fillStyle = '#f8a4c8';
-  ctx.beginPath();
-  ctx.ellipse(cx - r * 0.7, cy + r * 0.3, r * 0.15, r * 0.2, -0.3, 0, Math.PI * 2);
-  ctx.ellipse(cx + r * 0.7, cy + r * 0.3, r * 0.15, r * 0.2, 0.3, 0, Math.PI * 2);
-  ctx.fill();
-  // 足
-  ctx.beginPath();
-  ctx.ellipse(cx - r * 0.3, cy + r * 0.85, r * 0.2, r * 0.12, 0, 0, Math.PI * 2);
-  ctx.ellipse(cx + r * 0.3, cy + r * 0.85, r * 0.2, r * 0.12, 0, 0, Math.PI * 2);
-  ctx.fill();
-}
-
 
 // ユーザーアクション
 function petAction(action) {
@@ -527,7 +396,7 @@ function autoAction() {
 
 // 時間経過による減衰
 function applyTimeDecay() {
-  const lastSave = localStorage.getItem('postpet_lastSave');
+  const lastSave = localStorage.getItem('petmessenger_lastSave');
   if (lastSave) {
     const elapsed = (Date.now() - parseInt(lastSave)) / 60000; // 分
     petAwayDays = dayDiff(parseInt(lastSave), Date.now());
@@ -559,8 +428,8 @@ function updateUI() {
 // 保存
 function savePet() {
   const { x, y, targetX, targetY, hunger, clean, happy, diary, name, events, careSeen, fishFed, letterEvents, lastFriendAt, lastLetter, lastLonelyAt } = PET; // fishFed = 金魚に えさをやった日
-  localStorage.setItem('postpet_state', JSON.stringify({ x, y, targetX, targetY, hunger, clean, happy, diary, name, events, careSeen, fishFed, letterEvents, lastFriendAt, lastLetter, lastLonelyAt }));
-  localStorage.setItem('postpet_lastSave', Date.now().toString());
+  localStorage.setItem('petmessenger_state', JSON.stringify({ x, y, targetX, targetY, hunger, clean, happy, diary, name, events, careSeen, fishFed, letterEvents, lastFriendAt, lastLetter, lastLonelyAt }));
+  localStorage.setItem('petmessenger_lastSave', Date.now().toString());
 }
 
 // 日記
@@ -582,7 +451,7 @@ function noteEvent(kind, data) {
 // 日記の文の終わり。どうぶつで変える（ネコ = にゃ、イヌ = わん、クマ = よ）
 function diaryEnding() {
   let animal = 'bear';
-  try { animal = (JSON.parse(localStorage.getItem('postpet_setup') || '{}').animal) || 'bear'; } catch (e) { /* クマのまま */ }
+  try { animal = (JSON.parse(localStorage.getItem('petmessenger_setup') || '{}').animal) || 'bear'; } catch (e) { /* クマのまま */ }
   return animal === 'cat' ? 'にゃ' : animal === 'dog' ? 'わん' : 'よ';
 }
 
@@ -776,7 +645,7 @@ function startDelivery(to, deliver) {
   PET.delivering = true;
   PET.state = 'wander';
 
-  const setup = JSON.parse(localStorage.getItem('postpet_setup') || '{}');
+  const setup = JSON.parse(localStorage.getItem('petmessenger_setup') || '{}');
   const note = document.getElementById('deliveryNote');
   const text = document.getElementById('deliveryText');
   const toName = to === 'みんな' || to === 'だれか' ? to : to + 'さん';

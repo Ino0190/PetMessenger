@@ -115,10 +115,12 @@ async function markPetOut() {
 let lastPresenceBeat = 0;    // 最後に lastSeen を書いた時刻
 let presenceStarted = false;
 
+if (typeof finishStoreMove === 'function') finishStoreMove(); // 新しい名前で保存する版が、最後まで読みこめた（index.html の moveOldStore）
+
 const MAIL_STORE = {
   inbox: [],
   sent: [],
-  letters: loadStoredList('postpet_letters'), // 自分のペットからの手紙。人からのメールの枠（新しい50件）を使わないよう、ブラウザの中だけに置く
+  letters: loadStoredList('petmessenger_letters'), // 自分のペットからの手紙。人からのメールの枠（新しい50件）を使わないよう、ブラウザの中だけに置く
 };
 const LETTERS_MAX = 20;
 
@@ -140,11 +142,11 @@ let visitNow = null;         // いま来ているペット（visitQueue の1つ
 let visitTimer = null;
 let visitHoldUntil = 0;      // 自分のペットが帰ってきて、ドアが閉まるまで待つ時刻
 let visitsStarted = false;   // この画面を開いてから、だれかが来たか
-let visitSeen = loadStoredList('postpet_visitSeen'); // もうペットが渡しに来たメールの番号（開き直したときに、同じメールで もう一度 来ないように）
+let visitSeen = loadStoredList('petmessenger_visitSeen'); // もうペットが渡しに来たメールの番号（開き直したときに、同じメールで もう一度 来ないように）
 
 function markVisitSeen(ids) {
   visitSeen = visitSeen.concat(ids.filter((id) => !visitSeen.includes(id))).slice(-100);
-  localStorage.setItem('postpet_visitSeen', JSON.stringify(visitSeen));
+  localStorage.setItem('petmessenger_visitSeen', JSON.stringify(visitSeen));
 }
 
 // 待っているペットの数（room.js が、いま来ているペットを早めに帰すかどうかを決めるのに使う）
@@ -244,7 +246,7 @@ async function initMail() {
     myUserId = result.user.uid;
 
     // ペット情報を取得
-    const setup = localStorage.getItem('postpet_setup');
+    const setup = localStorage.getItem('petmessenger_setup');
     if (setup) {
       const cfg = JSON.parse(setup);
       myPetName = cfg.name || 'ミハル';
@@ -273,7 +275,7 @@ async function initMail() {
     lastPresenceBeat = Date.now();
 
     // ローカルの送信済みを復元
-    const savedSent = localStorage.getItem('postpet_sent');
+    const savedSent = localStorage.getItem('petmessenger_sent');
     if (savedSent) {
       MAIL_STORE.sent = JSON.parse(savedSent);
     }
@@ -315,7 +317,7 @@ function startInboxListener() {
       if (!inboxInitialized) {
         // 初回ロード完了
         inboxInitialized = true;
-        console.log('[PostPet] 受信箱初期化完了:', MAIL_STORE.inbox.length, '件');
+        console.log('[PetMessenger] 受信箱初期化完了:', MAIL_STORE.inbox.length, '件');
         // 画面を閉じている間に届いていた「かわいがってもらった知らせ」を受け取る（日記に書く。画面の知らせは出さない）
         MAIL_STORE.inbox.forEach((m) => { if (m.care && (!myRoom || m.room === myRoom)) receiveCare(m.id, m, false); });
         queueAwayVisits();
@@ -327,7 +329,7 @@ function startInboxListener() {
       snapshot.docChanges().forEach((change) => {
         if (change.type === 'added') {
           const msg = change.doc.data();
-          console.log('[PostPet] 新着検出:', msg.fromPetName, 'fromPet:', msg.fromPet);
+          console.log('[PetMessenger] 新着検出:', msg.fromPetName, 'fromPet:', msg.fromPet);
           // 今のクラスルーム以外からのメールは演出・通知しない
           const sameRoom = !myRoom || msg.room === myRoom;
           // 「かわいがってもらった知らせ」は、メールではないので、ペットが届けに来る演出は しない
@@ -503,7 +505,7 @@ async function sendMail() {
         id: 'sent_' + Date.now(),
       });
       if (MAIL_STORE.sent.length > 50) MAIL_STORE.sent = MAIL_STORE.sent.slice(-50);
-      localStorage.setItem('postpet_sent', JSON.stringify(MAIL_STORE.sent));
+      localStorage.setItem('petmessenger_sent', JSON.stringify(MAIL_STORE.sent));
 
       renderMailList();
       guideLog('sent');
@@ -525,11 +527,11 @@ async function sendMail() {
 let sendingMail = false; // 送る用意をしている間（続けて2回押しても、1回だけ送る）
 
 // 届け終わるまでは、送っている文を ブラウザの中に残しておく。途中で画面を閉じたときは、次に開いたときに 書く欄へ戻す
-function keepSending(to, body) { localStorage.setItem('postpet_sending', JSON.stringify({ to, body })); }
-function doneSending() { localStorage.removeItem('postpet_sending'); }
+function keepSending(to, body) { localStorage.setItem('petmessenger_sending', JSON.stringify({ to, body })); }
+function doneSending() { localStorage.removeItem('petmessenger_sending'); }
 function recoverSending() {
   let s = null;
-  try { s = JSON.parse(localStorage.getItem('postpet_sending') || 'null'); } catch (e) { /* こわれていたら捨てる */ }
+  try { s = JSON.parse(localStorage.getItem('petmessenger_sending') || 'null'); } catch (e) { /* こわれていたら捨てる */ }
   if (s && s.body) restoreDraft(s.to, String(s.body), 'とどける とちゅうで とじたみたい。かいた文は もどしたよ');
   else doneSending();
 }
@@ -543,10 +545,10 @@ function setDraft(text) {
 }
 function saveDraft() {
   const text = document.getElementById('mailBody').value;
-  if (text) localStorage.setItem('postpet_draft', text);
-  else localStorage.removeItem('postpet_draft');
+  if (text) localStorage.setItem('petmessenger_draft', text);
+  else localStorage.removeItem('petmessenger_draft');
 }
-document.getElementById('mailBody').value = localStorage.getItem('postpet_draft') || '';
+document.getElementById('mailBody').value = localStorage.getItem('petmessenger_draft') || '';
 document.getElementById('mailBody').addEventListener('input', () => { saveDraft(); guideLog('draft'); });
 
 // 送れなかったとき、書いた文を メッセージの欄に戻す（前は、送信に失敗すると 書いた文が消えていた）。
@@ -713,7 +715,7 @@ function replyToOpened() {
   const target = { uid: m.from, petName: m.fromPetName || '', ownerName: m.fromOwnerName || '', petAnimal: m.fromPetAnimal || '' };
   // コードのないURLで開いているときは、手紙が書かれた部屋のURLに移ってから書く（相手には、その部屋の手紙だけが見えるため）
   if (m.room && m.room !== myRoom) {
-    localStorage.setItem('postpet_writeNext', JSON.stringify(target));
+    localStorage.setItem('petmessenger_writeNext', JSON.stringify(target));
     location.assign(roomUrl(m.room));
     return;
   }
@@ -845,15 +847,15 @@ function watchFirstFriend() {
     if (waitFriendTimer === null) waitFriendTimer = setTimeout(() => {
       waitFriendTimer = null;
       if (roomUsers.length) return;
-      localStorage.setItem('postpet_waitRoom', myRoom);
+      localStorage.setItem('petmessenger_waitRoom', myRoom);
       if (note) note.style.display = 'block';
     }, 2500);
     return;
   }
   if (waitFriendTimer !== null) { clearTimeout(waitFriendTimer); waitFriendTimer = null; }
   if (note) note.style.display = 'none';
-  if (localStorage.getItem('postpet_waitRoom') !== myRoom) return;
-  localStorage.removeItem('postpet_waitRoom');
+  if (localStorage.getItem('petmessenger_waitRoom') !== myRoom) return;
+  localStorage.removeItem('petmessenger_waitRoom');
   const u = roomUsers[0], select = document.getElementById('mailTo');
   if (roomUsers.length === 1 && !select.value) select.value = u.id;
   guideLog('friend');
@@ -959,7 +961,7 @@ function sendBottleMail(body) {
       // 送信済みには、届いた相手を残さない
       MAIL_STORE.sent.push({ ...mailData, to: '__bottle__', id: 'sent_' + Date.now() });
       if (MAIL_STORE.sent.length > 50) MAIL_STORE.sent = MAIL_STORE.sent.slice(-50);
-      localStorage.setItem('postpet_sent', JSON.stringify(MAIL_STORE.sent));
+      localStorage.setItem('petmessenger_sent', JSON.stringify(MAIL_STORE.sent));
       renderMailList();
       guideLog('sent');
       if (typeof noteEvent === 'function') noteEvent('bottle');
@@ -1077,7 +1079,7 @@ async function sendMailToAll(body) {
         id: 'sent_' + Date.now(),
       });
       if (MAIL_STORE.sent.length > 50) MAIL_STORE.sent = MAIL_STORE.sent.slice(-50);
-      localStorage.setItem('postpet_sent', JSON.stringify(MAIL_STORE.sent));
+      localStorage.setItem('petmessenger_sent', JSON.stringify(MAIL_STORE.sent));
 
       renderMailList();
       guideLog('sent');
@@ -1093,10 +1095,10 @@ async function sendMailToAll(body) {
   return true;
 }
 
-// ペットからの手紙（ポストペットの特徴的機能）。1日に1通まで。何を書くかは pet.js の writePetLetter が、本当にあった出来事から決める。
+// ペットからの手紙。1日に1通まで。何を書くかは pet.js の writePetLetter が、本当にあった出来事から決める。
 // 前は データベースの受信箱に入れていたが、人からのメールを一覧から押し出してしまうので、ブラウザの中だけに置く
 function saveLetters() {
-  localStorage.setItem('postpet_letters', JSON.stringify(MAIL_STORE.letters));
+  localStorage.setItem('petmessenger_letters', JSON.stringify(MAIL_STORE.letters));
 }
 // ブラウザの中の手紙を1通ふやして、一覧に出す（自分のペットの手紙と、案内役の手紙）
 function addLetter(mail) {

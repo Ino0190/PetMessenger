@@ -30,13 +30,13 @@ const GUIDE_STEPS = [
   ['again', '別の日にまた開いた'],
 ];
 function readGuideLog() {
-  try { return JSON.parse(localStorage.getItem('postpet_guideLog') || '{}') || {}; } catch (e) { return {}; }
+  try { return JSON.parse(localStorage.getItem('petmessenger_guideLog') || '{}') || {}; } catch (e) { return {}; }
 }
 function guideLog(step) {
   const log = readGuideLog();
   if (log[step] || (step !== 'arrive' && !log.arrive)) return; // 案内役が来ていない人（前から使っている人）の分は、残さない
   log[step] = Date.now();
-  localStorage.setItem('postpet_guideLog', JSON.stringify(log));
+  localStorage.setItem('petmessenger_guideLog', JSON.stringify(log));
 }
 function showGuideLog() {
   const log = readGuideLog();
@@ -51,12 +51,12 @@ function showGuideLog() {
 
 // ── 案内役が来る ──
 function guideSetup() {
-  try { return JSON.parse(localStorage.getItem('postpet_setup') || '{}') || {}; } catch (e) { return {}; }
+  try { return JSON.parse(localStorage.getItem('petmessenger_setup') || '{}') || {}; } catch (e) { return {}; }
 }
 // ペットを決めたとき（index.html の confirmSetup）に呼ぶ。来る前に閉じても、次に開いたときに来るように、印を残しておく
 function reserveGuide() {
-  localStorage.setItem('postpet_guide', 'wait');
-  localStorage.removeItem('postpet_guideLog');
+  localStorage.setItem('petmessenger_guide', 'wait');
+  localStorage.removeItem('petmessenger_guideLog');
 }
 // 画面の用意ができたあとに呼ぶ
 function initGuide() {
@@ -64,7 +64,7 @@ function initGuide() {
   if (GUIDE_FORCE) reserveGuide();
   const arrived = readGuideLog().arrive;
   if (arrived && dayDiff(arrived, Date.now()) > 0) guideLog('again');
-  if (localStorage.getItem('postpet_guide') === 'wait') setTimeout(startGuide, GUIDE_FIRST_MS);
+  if (localStorage.getItem('petmessenger_guide') === 'wait') setTimeout(startGuide, GUIDE_FIRST_MS);
 }
 // 色あい（0〜360度の 色の輪の位置）
 function hueOf(hex) {
@@ -77,12 +77,14 @@ function hueOf(hex) {
 function guideLook() {
   const cfg = guideSetup(), mine = hueOf(cfg.color);
   const gap = (hex) => { const d = Math.abs(hueOf(hex) - mine); return Math.min(d, 360 - d); };
-  return { animal: GUIDE_ANIMALS[cfg.animal] || 'cat', color: GUIDE_COLORS.slice().sort((a, b) => gap(b) - gap(a))[0] };
+  const animal = GUIDE_ANIMALS[cfg.animal] || 'cat';
+  const colors = GUIDE_COLORS.filter((hex) => animal !== 'bear' || hex !== '#e8437e'); // ピンクのクマにはしない（index.html の BEAR_SKIP_COLOR と同じ色）
+  return { animal, color: colors.sort((a, b) => gap(b) - gap(a))[0] };
 }
 function startGuide() {
   if (document.hidden) { setTimeout(startGuide, 1000); return; }
   // もう ほかの人のペットが来ていたら、案内はいらない（本物の一通のほうがよい）
-  if (!GUIDE_FORCE && (visitsStarted || visitQueue.length)) { localStorage.setItem('postpet_guide', 'done'); return; }
+  if (!GUIDE_FORCE && (visitsStarted || visitQueue.length)) { localStorage.setItem('petmessenger_guide', 'done'); return; }
   const look = guideLook();
   const passing = typeof queueWindowPasser === 'function' && queueWindowPasser(look.color, look.animal);
   if (passing) showToast('あれ？ まどの そとに だれか いるよ');
@@ -101,7 +103,7 @@ function guideArrive(look) {
     date: now.toISOString(),
     read: false, fromPet: false, local: true, guide: true,
   };
-  localStorage.setItem('postpet_guide', 'done');
+  localStorage.setItem('petmessenger_guide', 'done');
   guideLog('arrive');
   queueVisit(mail.id, mail, false); // 先に「ハコブが持って来る途中」にしておく（渡すまで、部屋の封筒のボタンを出さないため）
   addLetter(mail);
@@ -115,7 +117,7 @@ function writeToSomeone() {
   guideLog('write');
   closeDiary();
   if (!myRoom) {
-    localStorage.setItem('postpet_writeNext', '1');
+    localStorage.setItem('petmessenger_writeNext', '1');
     createRoomUrl();
     return;
   }
@@ -123,9 +125,9 @@ function writeToSomeone() {
 }
 // URLを作って移ってきたときに、続きから書けるようにする（mail.js の updateRoomInfo が、URLの欄を出したあとに呼ぶ）
 function resumeWriting() {
-  const next = localStorage.getItem('postpet_writeNext');
+  const next = localStorage.getItem('petmessenger_writeNext');
   if (!next) return;
-  localStorage.removeItem('postpet_writeNext');
+  localStorage.removeItem('petmessenger_writeNext');
   if (next === '1') { openCompose(); return; }
   try { startReply(JSON.parse(next)); } catch (e) { openCompose(); } // 返事を書くために移ってきたとき（mail.js の replyToOpened）
 }

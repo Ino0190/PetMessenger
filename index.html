@@ -547,6 +547,28 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   const db = firebase.firestore();
   const auth = firebase.auth();
 </script>
+<script>
+// ブラウザに保存する名前の引っこし。前は 'postpet_' で始まる名前だったので、今の名前（petmessenger_）へ写す。
+// ほかのファイルが読む前に、いちばん先にする。新しい版が最後まで読みこめるまでは「すんだ」にせず、次に開いたときに写し直す
+// （古いファイルが ブラウザに残っていて、新旧が まざって開いたときにも、前からの内容が消えないように）。前の名前の分は、控えとして残す
+const OLD_STORE = 'postpet_', STORE = 'petmessenger_';
+function moveOldStore() {
+  try {
+    if (localStorage.getItem(STORE + 'moved')) return;
+    Object.keys(localStorage).filter((k) => k.startsWith(OLD_STORE)).forEach((k) => {
+      localStorage.setItem(STORE + k.slice(OLD_STORE.length), localStorage.getItem(k));
+    });
+  } catch (e) { /* 保存できないブラウザでは、何もしない */ }
+}
+function finishStoreMove() {
+  try { localStorage.setItem(STORE + 'moved', '1'); } catch (e) { /* 何もしない */ }
+}
+// 新しいペットを迎えるときは、控えも消す
+function clearOldStore() {
+  Object.keys(localStorage).filter((k) => k.startsWith(OLD_STORE)).forEach((k) => localStorage.removeItem(k));
+}
+moveOldStore();
+</script>
 <script src="sound.js"></script>
 <!-- CadKit で作ったペットの形のデータ（無くても動く。そのときは今までの形になる） -->
 <script src="pet_bear.js"></script>
@@ -573,6 +595,7 @@ function mobileShowMail(btn) {
 }
 
 // セットアップ画面のロジック
+const BEAR_SKIP_COLOR = '#e8437e'; // クマのときは、色の候補に出さない色（ピンクのクマが手紙を運ぶ ほかの製品と まぎらわしいため）
 let setupColor = '#ffb347';
 let setupAnimal = 'bear';
 let setupScene, setupCamera, setupRenderer, setupPetParts = [];
@@ -806,20 +829,27 @@ function pickSetupCustomColor(hex) {
 }
 function pickSetupAnimal(btn) {
   setupAnimal = btn.dataset.animal;
+  updateSetupColors();
   document.querySelectorAll('.animal-btn').forEach(b => b.style.borderColor = 'transparent');
   btn.style.borderColor = '#ec4899';
   updateSetupPreview();
+}
+// どうぶつに合わせて、色の候補を出し入れする。選んでいた色が使えなくなったら、はじめの色に戻す
+function updateSetupColors() {
+  const skip = setupAnimal === 'bear' ? BEAR_SKIP_COLOR : '';
+  document.querySelectorAll('.color-btn').forEach((b) => { b.style.display = b.dataset.color === skip ? 'none' : ''; });
+  if (setupColor.toLowerCase() === skip) pickSetupColor(document.querySelector('.color-btn'));
 }
 function confirmSetup() {
   const clip = (v, max) => String(v || '').trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, max);
   const name = clip(document.getElementById('setupName').value, 20) || 'ミハル';
   const ownerName = clip(document.getElementById('setupOwnerName').value, 20);
   // つながる相手は URL の ?room=コード で決まるので、ここでは保存しない（mail.js の roomFromUrl）
-  localStorage.setItem('postpet_setup', JSON.stringify({
+  localStorage.setItem('petmessenger_setup', JSON.stringify({
     name: name, color: setupColor, animal: setupAnimal,
     ownerName: ownerName
   }));
-  localStorage.removeItem('postpet_state');
+  localStorage.removeItem('petmessenger_state');
   // プレビューレンダラーを破棄
   if (setupRenderer) { setupRenderer.dispose(); setupRenderer = null; }
   document.getElementById('setupOverlay').style.display = 'none';
@@ -845,6 +875,7 @@ function showSetup() {
   overlay.style.display = 'flex';
   // コードつきのURLで開いた人には、つながる相手がいることを知らせる
   document.getElementById('setupRoomNote').style.display = roomFromUrl() ? 'block' : 'none';
+  updateSetupColors();
   // デフォルト色を選択状態に
   const firstBtn = document.querySelector('.color-btn[data-color="#ffb347"]');
   if (firstBtn) firstBtn.style.borderColor = '#fff';
@@ -852,13 +883,14 @@ function showSetup() {
   setTimeout(() => initSetupPreview(), 50);
 }
 function resetPet() {
-  localStorage.removeItem('postpet_setup');
-  localStorage.removeItem('postpet_state');
-  localStorage.removeItem('postpet_sent');
-  localStorage.removeItem('postpet_letters');
-  localStorage.removeItem('postpet_visitSeen');
-  localStorage.removeItem('postpet_draft');
-  localStorage.removeItem('postpet_sending');
+  clearOldStore();
+  localStorage.removeItem('petmessenger_setup');
+  localStorage.removeItem('petmessenger_state');
+  localStorage.removeItem('petmessenger_sent');
+  localStorage.removeItem('petmessenger_letters');
+  localStorage.removeItem('petmessenger_visitSeen');
+  localStorage.removeItem('petmessenger_draft');
+  localStorage.removeItem('petmessenger_sending');
   if (myUserId) {
     // Firestoreの受信メールも全削除
     db.collection('users').doc(myUserId).collection('inbox').get().then(snapshot => {
@@ -877,7 +909,7 @@ function resetPet() {
 
 // 初期化
 window.addEventListener('load', () => {
-  const setup = localStorage.getItem('postpet_setup');
+  const setup = localStorage.getItem('petmessenger_setup');
   if (!setup) {
     showSetup();
   } else {

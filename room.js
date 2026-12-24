@@ -1,5 +1,5 @@
 // room.js — Three.jsによる3Dペットの部屋
-// ローポリ＋パステルカラーでポストペット風の部屋を構築
+// ローポリ＋パステルカラーの、ペットの部屋を作る
 
 let scene, camera, renderer, roomGroup, petMesh, petGroup;
 let roomW, roomH;
@@ -1231,7 +1231,7 @@ function buildPet3D() {
   // セットアップから色と動物種類を読み取り
   let petColor = 0xffb347;
   let petAnimal = 'bear';
-  const setup = localStorage.getItem('postpet_setup');
+  const setup = localStorage.getItem('petmessenger_setup');
   if (setup) {
     const cfg = JSON.parse(setup);
     if (cfg.color) petColor = parseInt(cfg.color.replace('#', ''), 16);
@@ -2672,9 +2672,6 @@ function onRoomClick3D(e) {
   }
 }
 
-// drawRoom/drawPetは3D版では不要（互換用の空関数）
-function drawRoom() {}
-function drawPet() {}
 
 // ボール投げモード
 let playMode = false;
