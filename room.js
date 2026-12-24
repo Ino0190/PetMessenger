@@ -657,7 +657,8 @@ function isKotatsuSeason() {
 // データが無いとき（?furniture=old のときも）は、今までの置き方（カーペットは部屋のまん中、ボウルは床の上）のまま。
 let ROOM_L = null;
 let bedGroup = null;        // ベッド（かけ布団の形を切り替えるために持っておく）
-let kotatsuGroup = null;    // こたつ布団とみかん（寝転がったときの ふくらみを出すために持っておく）
+let kotatsuGroup = null;    // こたつ布団とみかん
+let kotatsuFuton = null;    // こたつ布団の形（寝転がったときに、体の上で持ち上げるために持っておく。setupKotatsuFuton が作る）
 function initRoomLayout() {
   const L = { rug: { x: 0, z: 0.5 }, table: null, kotatsu: false, seat: null, bowl: { x: -1.5, y: 0, z: 1.5 }, read: null, bed: null, fish: null };
   if (furnitureModel('chabudai')) {
@@ -685,7 +686,7 @@ function initRoomLayout() {
         ex: t.x + wx * 0.80, ez: t.z + wz * 0.80,   // 立って着く所（こたつ布団のふち）
         fx: t.x + wx * 0.40, fz: t.z + wz * 0.40,   // 寝転がったときの足もと（こたつの中）
         yaw: Math.atan2(-wx, -wz),                   // こたつの方を向く
-        coverYaw: Math.atan2(-wz, wx),               // 布団のふくらみを、寝転がる向きへ回す角度
+        wx, wz,                                      // こたつの まん中から、寝転がる方への向き
       };
     }
   }
@@ -711,10 +712,85 @@ function buildTable(L) {
   buildFurniture('chabudai', L.table.x, 0, L.table.z);
   if (L.kotatsu) {
     kotatsuGroup = buildFurniture('kotatsu', L.table.x, 0, L.table.z);
-    // 寝転がったときの 布団のふくらみ。ふだんは隠しておく
-    // （ふくらみ kotatsu_cover と、その白い ふち kotatsu_coverHem を、いっしょに動かす）
-    kotatsuCoverParts().forEach((cover) => { cover.rotation.y = L.kLie.coverYaw; cover.visible = false; });
+    setupKotatsuFuton(L);
+    buildMikan();
   }
+}
+
+// みかん。藍色の鉢に 山もりにして、葉を付ける（木の天板と 色が近くて目立たなかったので、だいだい色が引き立つ青の上にのせる）
+function buildMikan() {
+  const parts = kotatsuGroup.userData.parts;
+  ['kotatsu_part', 'kotatsu_part2', 'kotatsu_part3'].forEach((k) => { if (parts[k]) parts[k].visible = false; }); // データの小さい みかんは使わない
+  const g = new THREE.Group();
+  g.scale.setScalar(1.12);
+  g.position.set(0.17, 0.30, 0.10); // 天板の上。ごはんのボウル・おやつを出す所と 重ならない、手前の右
+  const mat = (color, extra) => new THREE.MeshLambertMaterial(Object.assign({ color }, extra));
+  const lathe = (pts, m) => { const o = new THREE.Mesh(new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 32), m); o.castShadow = true; g.add(o); return o; };
+  lathe([[0.001, 0], [0.065, 0], [0.07, 0.012], [0.115, 0.035], [0.145, 0.07]], mat(0x2f5fa8, { side: THREE.DoubleSide }));
+  lathe([[0.143, 0.066], [0.152, 0.07], [0.151, 0.079], [0.142, 0.078], [0.1, 0.045], [0.001, 0.03]], mat(0xf4f8ff, { side: THREE.DoubleSide }));
+  const peel = mat(0xff7a00), green = mat(0x3c9a4a), leafMat = mat(0x3fae5a, { side: THREE.DoubleSide });
+  [[-0.062, 0.088, -0.04], [0.066, 0.088, -0.03], [0.0, 0.088, 0.066], [0.004, 0.172, 0.0]].forEach(([x, y, z], i) => {
+    const m = new THREE.Group();
+    m.position.set(x, y, z);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.062, 20, 16), peel);
+    ball.scale.y = 0.86;
+    ball.castShadow = true;
+    m.add(ball);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.014, 0.012, 6), green); // へた
+    stem.position.y = 0.054;
+    m.add(stem);
+    if (i === 3) { // いちばん上の みかんに 葉を2まい
+      [0.4, 2.7].forEach((a) => {
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.034, 12, 8), leafMat);
+        leaf.scale.set(1.25, 0.16, 0.6);
+        leaf.position.set(Math.cos(a) * 0.038, 0.066, -Math.sin(a) * 0.038);
+        leaf.rotation.set(0, a, 0.28);
+        leaf.castShadow = true;
+        m.add(leaf);
+      });
+    }
+    m.rotation.set(z * 2.2, i * 1.7, -x * 2.2); // 外がわへ 少しかたむける
+    g.add(m);
+  });
+  kotatsuGroup.add(g);
+}
+
+// こたつ布団の用意。白いふちを広げて、もとの形を覚えておく。
+// 布団とふちは、どちらも まわりを KOTATSU_COLS に分けた点の輪でできている（布団は 内から外へ 13輪、ふちは 断面が 8点）
+const KOTATSU_COLS = 108;
+const KOTATSU_HEM_PULL = [[0, 0], [0, 0], [-0.015, 0.014], [-0.043, 0.046], [-0.046, 0.033], [0, 0], [0, 0], [0, 0]]; // ふちの断面の点を、内へ・上へ ずらす長さ（ふちを広く見せる）
+function setupKotatsuFuton(L) {
+  const parts = kotatsuGroup.userData.parts, futon = parts.kotatsu_futon, hem = parts.kotatsu_hem;
+  // 前は、寝転がると 別に作った ふくらみ（kotatsu_cover）が出ていた。布団のふちより外へ飛び出して、布団が伸びたように見えていたので、使わない
+  [parts.kotatsu_cover, parts.kotatsu_coverHem].forEach((m) => { if (m) m.visible = false; });
+  kotatsuFuton = null;
+  if (!futon || !hem) return;
+  const F = futon.geometry.attributes.position, H = hem.geometry.attributes.position, rings = F.count / KOTATSU_COLS;
+  if (rings % 1 || H.count !== KOTATSU_COLS * 8) return; // 形のデータが変わっていたら、動かさない
+  for (let i = 0; i < H.count; i++) {
+    const [dr, dy] = KOTATSU_HEM_PULL[i % 8], x = H.getX(i), z = H.getZ(i), r = Math.hypot(x, z);
+    H.setXYZ(i, x * (1 + dr / r), H.getY(i) + dy, z * (1 + dr / r));
+  }
+  H.needsUpdate = true;
+  hem.geometry.computeVertexNormals();
+  hem.material = new THREE.MeshLambertMaterial({ color: 0xe6dfdc }); // 真っ白だと ふくらみの影が見えないので、少しだけ色を付ける
+  // 点ごとに、もとの高さと、体の上で どれだけ持ち上げるか を先に計算しておく
+  const lift = (attr) => {
+    const base = new Float32Array(attr.count), up = new Float32Array(attr.count);
+    for (let i = 0; i < attr.count; i++) {
+      const x = attr.getX(i), z = attr.getZ(i);
+      const out = x * L.kLie.wx + z * L.kLie.wz, side = Math.abs(-x * L.kLie.wz + z * L.kLie.wx); // 寝転がる向きへの長さ・体の まん中からの横のずれ
+      base[i] = attr.getY(i);
+      // 布団の表の高さ（天板のふち 0.263 から、床まで下がる）と、体の上に かかったときの高さ
+      const k = clamp01((Math.hypot(x, z) - 0.46) / 0.40), skirt = 0.263 * (1 - Math.pow(k, 1.35));
+      const a = clamp01((out - 0.46) / 0.20), b = clamp01((out - 0.74) / 0.18);
+      const body = 0.263 + 0.115 * a * a * (3 - 2 * a) - 0.035 * b * b;
+      const w = 1 - clamp01((side - 0.13) / 0.34);
+      up[i] = out > 0.44 ? Math.max(0, body - skirt) * w * w * (3 - 2 * w) : 0;
+    }
+    return { attr, base, up };
+  };
+  kotatsuFuton = { meshes: [futon, hem], sets: [lift(F), lift(H)], now: 0 };
 }
 
 // ベッド（ふだんは たたんだ形のかけ布団。眠るときだけ、体にかけた形に替える）
@@ -2455,17 +2531,20 @@ function startKotatsuLie() {
   return true;
 }
 
-// こたつ布団のふくらみを、今の様子に合わせる（足を入れて寝転がると、体の上で布団がふくらむ）
-function kotatsuCoverParts() {
-  const parts = kotatsuGroup && kotatsuGroup.userData.parts;
-  return parts ? [parts.kotatsu_cover, parts.kotatsu_coverHem].filter(Boolean) : [];
-}
+// こたつ布団を、今の様子に合わせる。足を入れて寝転がると、体の上の所だけ 布団が持ち上がる（ふちの位置は変えず、伸ばさない）。
+// 体が入るより少し早く持ち上げて、入ったあとに ふわっと かける。寝ている間は、息に合わせて 少しだけ上下する
 function updateKotatsuCover() {
-  const s = clamp01((petKotatsuT - 0.35) / 0.65);
-  kotatsuCoverParts().forEach((cover) => {
-    cover.visible = s > 0;
-    if (s > 0) cover.scale.y = 0.2 + 0.8 * (s * s * (3 - 2 * s));
+  if (!kotatsuFuton) return;
+  const t = clamp01(petKotatsuT / 0.7);
+  let s = t * t * (3 - 2 * t);
+  if (s > 0) s += Math.sin(clamp01(petKotatsuT) * Math.PI) * 0.16 + (petKotatsuT >= 1 ? Math.sin(performance.now() / 620) * 0.022 : 0);
+  if (s === kotatsuFuton.now) return;
+  kotatsuFuton.now = s;
+  kotatsuFuton.sets.forEach(({ attr, base, up }) => {
+    for (let i = 0; i < attr.count; i++) attr.setY(i, base[i] + up[i] * s);
+    attr.needsUpdate = true;
   });
+  kotatsuFuton.meshes.forEach((m) => m.geometry.computeVertexNormals());
 }
 
 // かけ布団の形を、今の様子に合わせる（ふだんは たたんだ形。ベッドに入ったら、体にかけた形がふくらんで出てくる）
@@ -2608,6 +2687,17 @@ const BALL_HOME = new THREE.Vector3(1.2, 0.1, 1.8);
 let ballDragging = false;
 let ballDragStart = null;
 
+// 遊びのボールを片づける。追いかける・床に戻す の予定も止めて、上げていた うでを下ろす。
+// ボールは、床にあるときは scene に、ペットが拾って持っている間は 右うでに 付いているので、付いている所から外す
+// （前は scene からしか外していなかったので、持っている間に「やめる」や ほかのボタンを押すと、手に持ったまま残っていた）
+function clearThrowBall() {
+  if (playChaseInterval) { clearInterval(playChaseInterval); playChaseInterval = null; }
+  if (playPickupTimer) { clearTimeout(playPickupTimer); playPickupTimer = null; }
+  if (throwBall && throwBall.parent) throwBall.parent.remove(throwBall);
+  throwBall = null;
+  petArmHold = null; // うでは、animate が少しずつ下ろす
+}
+
 function enterPlayMode() {
   if (PET.delivering) { showToast(PET.name + 'は おでかけちゅう だよ'); return; }
   playMode = true;
@@ -2620,7 +2710,7 @@ function enterPlayMode() {
   document.getElementById('playBanner').classList.add('show');
 
   // ボールを床に出現させる
-  if (throwBall) scene.remove(throwBall);
+  clearThrowBall();
   const ballMat = new THREE.MeshLambertMaterial({ color: 0xe74c3c });
   throwBall = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 12), ballMat);
   throwBall.position.set(BALL_HOME.x, 0.1, BALL_HOME.z);
@@ -2640,8 +2730,7 @@ function exitPlayMode() {
   playMode = false;
   playBallFlying = false;
   ballDragging = false;
-  if (playChaseInterval) { clearInterval(playChaseInterval); playChaseInterval = null; }
-  if (playPickupTimer) { clearTimeout(playPickupTimer); playPickupTimer = null; }
+  clearThrowBall();
   document.querySelector('.room-area').style.cursor = '';
   document.getElementById('playBanner').classList.remove('show');
   renderer.domElement.removeEventListener('click', onThrowClick);
@@ -2649,7 +2738,6 @@ function exitPlayMode() {
   renderer.domElement.removeEventListener('mousemove', onBallDragMove);
   renderer.domElement.removeEventListener('mouseup', onBallDragEnd);
   BALL_TOUCH_EVENTS.forEach(([type, fn]) => renderer.domElement.removeEventListener(type, fn));
-  if (throwBall) { scene.remove(throwBall); throwBall = null; }
 }
 
 function getFloorPoint(e) {
@@ -2757,18 +2845,8 @@ function onThrowClick(e) {
   raycaster.ray.intersectPlane(floorPlane, target);
   if (!target) return;
 
-  // 前回の追跡を中断
-  if (playChaseInterval) { clearInterval(playChaseInterval); playChaseInterval = null; }
-  if (playPickupTimer) { clearTimeout(playPickupTimer); playPickupTimer = null; }
-
-  // 前のボールがあれば手から外してシーンから消す
-  if (throwBall) {
-    if (petGroup.userData.armR) petGroup.userData.armR.remove(throwBall);
-    scene.remove(throwBall);
-    throwBall = null;
-    // 腕をデフォルトに戻す（animate が少しずつ下ろす）
-    petArmHold = null;
-  }
+  // 前のボールを片づけて、新しいボールを投げる
+  clearThrowBall();
   const ballMat = new THREE.MeshLambertMaterial({ color: 0xe74c3c });
   throwBall = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 12), ballMat);
   throwBall.position.set(petGroup.position.x, 0.1, petGroup.position.z + 0.3);
