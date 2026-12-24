@@ -2158,6 +2158,23 @@ function setBannerText(id, parts) {
 function isTouchDevice() {
   return !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
 }
+// 壁の時計が、画面のどこに見えるか（部屋の左上から測った値）。寄って見ている間も、もとの見え方で測る（封筒のボタンの場所が動かないように）
+function clockBox() {
+  if (!camera || !clockHourHand) return null;
+  const cam = camera.clone(), v = new THREE.Vector3(), c = clockHourHand.position, R = 0.27; // R は 時計の枠の外がわの半径
+  cam.position.copy(camHome.pos);
+  cam.lookAt(camHome.look);
+  cam.updateMatrixWorld();
+  const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+  for (let i = 0; i < 16; i++) {
+    const a = i / 8 * Math.PI;
+    v.set(c.x + Math.cos(a) * R, c.y + Math.sin(a) * R, c.z).project(cam);
+    const x = (v.x * 0.5 + 0.5) * roomW, y = (-v.y * 0.5 + 0.5) * roomH;
+    box.left = Math.min(box.left, x); box.right = Math.max(box.right, x);
+    box.top = Math.min(box.top, y); box.bottom = Math.max(box.bottom, y);
+  }
+  return box;
+}
 // 「もどる」（寄って見ているときだけ出る）は、スピーカーのボタンの下に置く。
 // スマホでは、おとなりの札が 右はし近くまで来て 2段になるので、札と ぶつかるときは 札の下へ ずらす
 function placeZoomBtn() {
@@ -2166,12 +2183,18 @@ function placeZoomBtn() {
   if (!zoomBtn || !soundBtn || !area) return;
   const a = area.getBoundingClientRect(), s = soundBtn.getBoundingClientRect();
   let top = s.bottom - a.top + 8;
-  // 封筒のボタン（読んでいない手紙があるとき）は、音のボタンのすぐ下。「もどる」は、その下に出す
+  // 封筒のボタン（読んでいない手紙があるとき）は、音のボタンのすぐ下。壁の時計に かさなる画面の大きさでは、時計の下に置く。
+  // 「もどる」は、音のボタンと封筒の間に入れば そこに、入らなければ 封筒の下に出す
   const letterBtn = document.getElementById('letterBtn');
   if (letterBtn && letterBtn.classList.contains('show')) {
-    letterBtn.style.top = Math.round(top + 4) + 'px';
-    letterBtn.style.right = Math.round(a.right - s.right + (s.width - letterBtn.offsetWidth) / 2) + 'px';
-    top += 4 + letterBtn.offsetHeight + 10;
+    const right = a.right - s.right + (s.width - letterBtn.offsetWidth) / 2; // 部屋の右はしからの すきま
+    const x2 = a.width - right, x1 = x2 - letterBtn.offsetWidth, NUM = 7; // NUM は、右上の数字が はみ出す分
+    let y = top + 4;
+    const c = clockBox();
+    if (c && x1 < c.right + 4 && x2 + NUM > c.left - 4 && y - NUM < c.bottom + 4 && y + letterBtn.offsetHeight > c.top - 4) y = c.bottom + 4 + NUM;
+    letterBtn.style.top = Math.round(y) + 'px';
+    letterBtn.style.right = Math.round(right) + 'px';
+    if (y - NUM - 2 < top + (zoomBtn.offsetHeight || 40)) top = y + letterBtn.offsetHeight + 10;
   }
   visitorCardBox = null;
   if (card && card.classList.contains('show')) {
