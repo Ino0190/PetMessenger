@@ -36,6 +36,7 @@
   let weather = PRESET.clear;
   let weatherFrom = 'まだ読んでいない'; // 天気の出どころ（確かめ用）
   let lastDraw = -1e9, lastInfo = null;
+  let detail = 1; // 絵の細かさ（1 = ふだん。窓の外を大きく見ている間は、window_look.js が 2 か 2.5 にする）
 
   // 世界気象機関の天気の番号を、4つの天気に分ける
   function fromCode(code) {
@@ -134,6 +135,7 @@
     const NIGHT_LAND = [12, 16, 34];
     const shade = (col, haze) => mix(mix(col, s.bot, haze), NIGHT_LAND, dark * 0.78); // 遠いものほど空の色に寄せ、夜は暗くする
 
+    ctx.setTransform(detail, 0, 0, detail, 0, 0); // 下の数字は、どの細かさでも W × H の中の場所
     // 空
     const g = ctx.createLinearGradient(0, 0, 0, H * 0.82);
     g.addColorStop(0, css(s.top)); g.addColorStop(1, css(s.bot));
@@ -306,11 +308,19 @@
     update() {
       if (!ctx) return null;
       const now = performance.now();
-      if (now - lastDraw < (this.layer ? 16 : weather.kind === 'rain' || weather.kind === 'snow' ? 90 : 250)) return lastInfo;
+      if (now - lastDraw < (this.layer ? 16 : detail > 1 ? 32 : weather.kind === 'rain' || weather.kind === 'snow' ? 90 : 250)) return lastInfo;
       lastDraw = now;
       draw(clock());
       texture.needsUpdate = true;
       return lastInfo;
+    },
+    // 絵の細かさを変える（大きく見せる間だけ細かくする。その間は、雲などの動きも なめらかにする）
+    setDetail(k) {
+      if (!ctx || k === detail) return;
+      detail = k;
+      canvas.width = Math.round(W * k); canvas.height = Math.round(H * k);
+      lastDraw = -1e9;
+      this.update();
     },
     info() { return lastInfo; },
     // ペットが窓の外を見たときに、頭の上に出す絵文字

@@ -119,10 +119,10 @@ if (typeof finishStoreMove === 'function') finishStoreMove(); // 新しい名前
 
 const MAIL_STORE = {
   inbox: [],
-  sent: [],
+  sent: loadStoredList('petmessenger_sent'),
   letters: loadStoredList('petmessenger_letters'), // 自分のペットからの手紙。人からのメールの枠（新しい50件）を使わないよう、ブラウザの中だけに置く
 };
-const LETTERS_MAX = 20;
+const LETTERS_MAX = 40; // ペットからの手紙と、案内役のハコブからの手紙
 
 // ブラウザの中に保存した一覧を読む（無いとき、こわれているときは 空の一覧）
 function loadStoredList(key) {
@@ -438,6 +438,15 @@ async function sendMail() {
     return;
   }
 
+  // 案内役のハコブへ（guide_letters.js）。手紙は このブラウザの中だけに置くので、通信が切れていても送れる
+  if (recipientId === GUIDE_UID) {
+    sendToGuide(body);
+    toEl.selectedIndex = 0;
+    setDraft('');
+    addGuideOption();
+    return;
+  }
+
   // 通信が切れているときは、出かけない（書いた文も消さない）
   if (navigator.onLine === false) {
     showToast('⚠️ つうしんが きれているよ。つながったら おくってね');
@@ -563,6 +572,7 @@ function restoreDraft(recipientId, body, message) {
     setDraft(body);
     toEl.value = recipientId;
     if (toEl.selectedIndex < 0) toEl.selectedIndex = 0; // 相手が一覧から いなくなっていたとき
+    updateGuideNote();
   }
   showToast('⚠️ ' + (message || 'おくれなかった... かいた文は もどしたよ'));
 }
@@ -662,8 +672,8 @@ async function openMail(tab, index) {
     <p style="margin-bottom:4px;font-size:18px"><strong>${esc(fromLabel)} ${esc(fromName)}${mail.guide ? '' : 'さん'}から</strong></p>
     ${petColor ? `<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${petColor};margin-right:4px;vertical-align:middle;"></span>` : ''}
     <p style="font-size:14px;color:#a0855a;margin-bottom:10px">${esc(dateStr)}</p>
-    <p style="white-space:pre-wrap;font-size:16px">${esc(mail.body)}</p>
-    ${mail.guide ? '<button ' + bigBtn + ' onclick="writeToSomeone()">✏️ だれかに てがみを かく</button>' : ''}
+    <p style="white-space:pre-wrap;font-size:16px;${mail.guide ? 'word-break:keep-all;overflow-wrap:anywhere' : ''}">${esc(mail.body)}</p>
+    ${mail.guide ? guideLetterButtons(mail, bigBtn) : ''}
     ${canReply ? '<button ' + bigBtn + ' onclick="replyToOpened()">✏️ へんじを かく</button>' : ''}
   `;
   if (mail.guide) guideLog('read');
@@ -725,6 +735,7 @@ function startReply(target) {
   replyTarget = target;
   addReplyOption();
   document.getElementById('mailTo').value = target.uid;
+  updateGuideNote();
   document.getElementById('mailBody').placeholder = (target.ownerName ? target.ownerName + 'さん' : target.petName + 'さん') + 'への へんじを 書いてね...';
   openCompose();
 }
@@ -772,6 +783,7 @@ function loadUserList() {
   // コードのないURLで開いたとき（ひとり）は、だれの一覧も読まない。
   // 以前はここで登録者全員を読んでいたので、あいことばが空の人にだけ全員が見えていた
   if (!myRoom) {
+    addGuideOption();
     updateRoomInfo(0);
     return;
   }
@@ -825,8 +837,10 @@ function loadUserList() {
       select.appendChild(opt);
     });
     addReplyOption(); // 返事の相手が一覧にいないときも、選んだままにする
+    addGuideOption(); // 案内役のハコブには、いつでも書ける（guide_letters.js）
     // 選択値を復元
     if (currentVal) select.value = currentVal;
+    updateGuideNote();
 
     // クラスルーム情報を表示
     updateRoomInfo(roomUsers.length);
@@ -858,6 +872,7 @@ function watchFirstFriend() {
   localStorage.removeItem('petmessenger_waitRoom');
   const u = roomUsers[0], select = document.getElementById('mailTo');
   if (roomUsers.length === 1 && !select.value) select.value = u.id;
+  updateGuideNote();
   guideLog('friend');
   showToast('👋 ' + (u.ownerName ? u.ownerName + 'さんの ' : '') + u.petName + 'が つながったよ！ てがみを おくれるよ');
   if (typeof SFX !== 'undefined') SFX.play('pop');
@@ -1009,7 +1024,7 @@ function updateRoomInfo(memberCount) {
         + '</div>'
         + '<div id="roomWaitNote" style="display:none;margin-top:6px;line-height:1.5;color:#f9a8d4;">この URLを、おくりたい ひとに わたしてね。ひらいてくれたら、' + esc(myPetName) + 'が とどけに いけるよ。てがみは さきに かいておけるよ</div>';
     } else {
-      infoEl.innerHTML = '<div>まだ だれとも つながっていないよ</div>'
+      infoEl.innerHTML = '<div style="line-height:1.5;word-break:keep-all">まだ だれとも つながっていないよ。ハコブには、いつでも てがみを かけるよ</div>'
         + '<button type="button" onclick="createRoomUrl()" style="' + btnStyle + 'width:100%;margin-top:6px;padding:10px;font-size:16px;">'
         + '🔗 みんなと つながる URLを つくる</button>';
     }

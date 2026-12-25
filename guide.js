@@ -24,8 +24,9 @@ const GUIDE_STEPS = [
   ['write', '「だれかに てがみを かく」を押した'],
   ['copy', 'URLをコピーした'],
   ['draft', '自分の文を書きはじめた'],
+  ['toGuide', 'ハコブに手紙を書いた'],
   ['friend', '相手がつながった'],
-  ['sent', '初めて送った'],
+  ['sent', '初めて人に送った'],
   ['reply', '届いた手紙に返事を書いた'],
   ['again', '別の日にまた開いた'],
 ];
@@ -57,11 +58,13 @@ function guideSetup() {
 function reserveGuide() {
   localStorage.setItem('petmessenger_guide', 'wait');
   localStorage.removeItem('petmessenger_guideLog');
+  localStorage.removeItem('petmessenger_guidePost'); // ハコブとの文通（guide_letters.js）も、はじめから
 }
 // 画面の用意ができたあとに呼ぶ
 function initGuide() {
   if (GUIDE_SHOW_LOG) { showGuideLog(); return; } // 記録を見るために開いたときは、「また開いた」に数えない
   if (GUIDE_FORCE) reserveGuide();
+  initGuidePost(); // ハコブとの文通（guide_letters.js）
   const arrived = readGuideLog().arrive;
   if (arrived && dayDiff(arrived, Date.now()) > 0) guideLog('again');
   if (localStorage.getItem('petmessenger_guide') === 'wait') setTimeout(startGuide, GUIDE_FIRST_MS);
@@ -99,11 +102,13 @@ function guideArrive(look) {
     subject: 'はじめまして！',
     body: (cfg.ownerName ? cfg.ownerName + 'さんへ\n\n' : '')
       + 'はじめまして。あんないやくの ハコブだよ。こうやって、ペットが てがみを もって、あいての おへやまで いくんだ。\n\n'
-      + (cfg.name || 'ミハル') + 'には、だれの ところへ いってもらう？',
+      + (cfg.name || 'ミハル') + 'には、だれの ところへ いってもらう？\n\n'
+      + 'まだ だれも おもいつかなかったら、ハコブに かいてみて。かならず おへんじを もっていくよ。',
     date: now.toISOString(),
     read: false, fromPet: false, local: true, guide: true,
   };
   localStorage.setItem('petmessenger_guide', 'done');
+  savePost({ ...readPost(), told: true, last: now.getTime() }); // この手紙で、「ハコブにも書ける」と伝えた（guide_letters.js）
   guideLog('arrive');
   queueVisit(mail.id, mail, false); // 先に「ハコブが持って来る途中」にしておく（渡すまで、部屋の封筒のボタンを出さないため）
   addLetter(mail);

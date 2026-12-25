@@ -14,25 +14,29 @@ const ZOOM_K = 0.42;        // 寄ったときの、見る点からカメラま�
 const ZOOM_SEC = 0.45;      // 寄る・戻る のに かける秒
 const TAP_PAIR_MS = 350;    // この間に もう1回 押したら「2回続けて押した」と数える
 const TAP_PAIR_PX = 28;     // 2回の場所が これより離れていたら、別々に押したと数える
-const camHome = { pos: new THREE.Vector3(), look: new THREE.Vector3() }; // もとの見え方（画面の大きさで変わる。setCamHome が決める）
-const camFrom = { pos: new THREE.Vector3(), look: new THREE.Vector3() }; // 動かしはじめたときの見え方
-const camNow = { pos: new THREE.Vector3(), look: new THREE.Vector3() };  // いまの見え方（カメラの場所と、見ている点）
-const camGoalTmp = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
+const camHome = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 44 }; // もとの見え方（画面の大きさで変わる。setCamHome が決める）
+const camFrom = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 44 }; // 動かしはじめたときの見え方
+const camNow = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 44 };  // いまの見え方（カメラの場所と、見ている点と、見える広さ）
+const camGoalTmp = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 44 };
 let camZoom = null;         // 寄って見ている点。null = もとの見え方
 let camT = 1;               // 動かしている途中の進み具合（1 = 止まっている）
+let camSec = ZOOM_SEC;      // いまの動きに かける秒
 let lastTap = null;         // 前に押した時刻と場所
 
 function setCamHome() {
   // スマホ（縦長）ではカメラを引いて部屋全体を映す
-  if (window.innerWidth < 768) { camera.fov = 64; camHome.pos.set(3.8, 5.5, 3.8); }
-  else { camera.fov = 44; camHome.pos.set(4.9, 4.2, 4.9); }
+  if (window.innerWidth < 768) { camHome.fov = 64; camHome.pos.set(3.8, 5.5, 3.8); }
+  else { camHome.fov = 44; camHome.pos.set(4.9, 4.2, 4.9); }
   camHome.look.set(0, 0.3, 0);
 }
 // いま目ざす見え方（寄っているときは、見る向きは そのままで、見る点へ近づいた所）
 function camGoal(out) {
+  out.fov = camHome.fov;
   if (bathView) { // おふろの部屋を見ている間（bath_room.js）
     out.look.copy(bathView.look);
     out.pos.copy(bathView.pos);
+  } else if (typeof windowLook !== 'undefined' && windowLook) { // 窓の外をながめている間（window_look.js）
+    lookCamGoal(out);
   } else if (camZoom) {
     out.look.copy(camZoom);
     out.pos.copy(camHome.pos).sub(camHome.look).multiplyScalar(ZOOM_K).add(camZoom);
@@ -46,29 +50,39 @@ function camGoal(out) {
 function snapCamera() {
   camGoal(camNow);
   camT = 1;
+  placeCamera();
+}
+// カメラを、camNow の見え方に合わせる
+function placeCamera() {
   camera.position.copy(camNow.pos);
   camera.lookAt(camNow.look);
+  if (camera.fov !== camNow.fov) { camera.fov = camNow.fov; camera.updateProjectionMatrix(); }
 }
 // 毎コマ: 寄る・戻る 途中なら、少しずつ動かす（ゆっくり動きはじめて、ゆっくり止まる）
 function updateCamera(dt) {
-  if (camT >= 1) return;
-  camT = Math.min(1, camT + dt / ZOOM_SEC);
+  if (camT >= 1) {
+    if (typeof windowLook !== 'undefined' && windowLook) { camGoal(camNow); placeCamera(); } // 窓の外を見ている間は、ゆっくり動きつづける
+    return;
+  }
+  camT = Math.min(1, camT + dt / camSec);
   const e = camT * camT * (3 - 2 * camT), g = camGoal(camGoalTmp);
   camNow.pos.lerpVectors(camFrom.pos, g.pos, e);
   camNow.look.lerpVectors(camFrom.look, g.look, e);
-  camera.position.copy(camNow.pos);
-  camera.lookAt(camNow.look);
+  camNow.fov = camFrom.fov + (g.fov - camFrom.fov) * e;
+  placeCamera();
 }
-function startCamMove() {
+function startCamMove(sec) {
   camFrom.pos.copy(camNow.pos);
   camFrom.look.copy(camNow.look);
+  camFrom.fov = camNow.fov;
   camT = 0;
+  camSec = sec || ZOOM_SEC;
   const btn = document.getElementById('zoomBtn');
-  if (btn) btn.classList.toggle('show', !!camZoom);
+  if (btn) btn.classList.toggle('show', !!camZoom || (typeof windowLook !== 'undefined' && !!windowLook));
   placeZoomBtn();
 }
-// 押した所にある 部屋の中の点（床・かべ・家具・ペット。何も無ければ 床の高さの点）
-function roomPointAt(e) {
+// 押した所にある いちばん手前の物 { object, point } と、押した向きの線
+function roomHitAt(e) {
   const rect = renderer.domElement.getBoundingClientRect();
   const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
   const rc = new THREE.Raycaster();
@@ -80,18 +94,27 @@ function roomPointAt(e) {
     // かくしてある部品（こたつ布団の ふくらみ など）は とばす
     let o = hits[i].object, shown = true;
     while (o) { if (!o.visible) { shown = false; break; } o = o.parent; }
-    if (shown) return hits[i].point;
+    if (shown) return { hit: hits[i], ray: rc.ray };
   }
+  return { hit: null, ray: rc.ray };
+}
+// 押した所にある 部屋の中の点（床・かべ・家具・ペット。何も無ければ 床の高さの点）
+function roomPointAt(at) {
+  if (at.hit) return at.hit.point;
   const p = new THREE.Vector3();
-  return rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : new THREE.Vector3(0, 0.3, 0);
+  return at.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : new THREE.Vector3(0, 0.3, 0);
 }
 function zoomAt(e) {
-  const p = roomPointAt(e), S = ROOM_SIZE / 2 - 0.2;
+  const at = roomHitAt(e);
+  // 窓を押したときは、ペットがベッドに上がって、いっしょに外をながめる（window_look.js）
+  if (at.hit && windowParts.includes(at.hit.object) && typeof startWindowLook === 'function' && startWindowLook()) return;
+  const p = roomPointAt(at), S = ROOM_SIZE / 2 - 0.2;
   // 見る点は 部屋の中に おさめる。床を押したときは、そこに立つペットが まん中に来るよう、少し上を見る
   camZoom = new THREE.Vector3(Math.max(-S, Math.min(S, p.x)), Math.max(0.3, Math.min(2.3, p.y)), Math.max(-S, Math.min(S, p.z)));
   startCamMove();
 }
 function zoomOut() {
+  if (typeof windowLook !== 'undefined' && windowLook) { endWindowLook(); return; }
   if (!camZoom) return;
   camZoom = null;
   startCamMove();
@@ -104,7 +127,7 @@ function onZoomTap(e) {
   if (!pair) return;
   // ボール遊び・なでている間は、押す動きを そちらに使う
   if (playMode || (typeof pettingMode !== 'undefined' && pettingMode) || bathGroup) return;
-  if (camZoom) zoomOut(); else zoomAt(e);
+  if (camZoom || (typeof windowLook !== 'undefined' && windowLook)) zoomOut(); else zoomAt(e);
 }
 
 // Three.jsモジュールはCDNからimportmap経由で読み込み
@@ -122,7 +145,7 @@ function initRoom() {
 
   // カメラ（斜め上45度から見下ろし）
   const isMobile = window.innerWidth < 768;
-  camera = new THREE.PerspectiveCamera(isMobile ? 64 : 44, roomW / roomH, 0.1, 100);
+  camera = new THREE.PerspectiveCamera(isMobile ? 64 : 44, roomW / roomH, 0.1, 100); // 見える広さは、下の snapCamera が合わせる
   setCamHome();
   snapCamera();
 
@@ -140,10 +163,10 @@ function initRoom() {
   renderer.domElement.style.height = '100%';
 
   // ライト
-  const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+  const ambient = roomAmbient = new THREE.AmbientLight(0xffffff, 0.6);
   scene.add(ambient);
 
-  const sun = new THREE.DirectionalLight(0xfff5e0, 0.8);
+  const sun = roomSun = new THREE.DirectionalLight(0xfff5e0, 0.8);
   sun.position.set(4, 8, 3);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -298,6 +321,9 @@ function buildRoom() {
 
 
 let windowGlass = null;
+let windowBarMat = null;                    // 窓の桟の色（ながめている間は、window_look.js が うすくする）
+let windowParts = [];                       // 窓の部品（窓を押したかどうかを 見分けるのに使う）
+let roomAmbient = null, roomSun = null;     // 部屋の明かり（窓の外をながめている間は、window_look.js が少し暗くする）
 let windowSky = null;
 function buildWindow(x, y, z, rotY) {
   // 窓の空（壁の手前に配置）
@@ -328,13 +354,14 @@ function buildWindow(x, y, z, rotY) {
   windowGlass.position.set(x, y, z + 0.02);
   roomGroup.add(windowGlass);
   // 桟（十字）
-  const barMat = new THREE.MeshLambertMaterial({ color: 0x8b7355 });
+  const barMat = windowBarMat = new THREE.MeshLambertMaterial({ color: 0x8b7355, transparent: true });
   const barH = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.04, 0.04), barMat);
   barH.position.set(x, y, z + 0.06);
   roomGroup.add(barH);
   const barV = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.5, 0.04), barMat);
   barV.position.set(x, y, z + 0.06);
   roomGroup.add(barV);
+  windowParts = [windowSky, windowGlass, fTop, fBot, fLeft, fRight, barH, barV];
 }
 
 // 掛け時計（実時刻で針が動く）
@@ -1502,7 +1529,7 @@ function animate(ts) {
     PET.bobPhase += BOB_SPEED * dt;
     updateSnack(dt); // ちゃぶ台の上に おやつが出ていたら、席へ向かう・食べる
     // 行き先が家具の中なら、家具の手前に直す（ちゃぶ台・こたつ・ベッドの中へは、歩いて入らない）
-    if (ROOM_L && (ROOM_L.table || ROOM_L.bed || ROOM_L.fish) && petBedT === 0 && petKotatsuT === 0) {
+    if (ROOM_L && (ROOM_L.table || ROOM_L.bed || ROOM_L.fish) && petBedT === 0 && petKotatsuT === 0 && petLookT === 0) {
       const tp = { x: (PET.targetX - 0.5) * 5, z: (PET.targetY - 0.5) * 5 };
       const c1 = avoidTable(tp, ROOM_L.table ? ROOM_L.table.keep : 0);
       const c2 = avoidBed(tp, 0);
@@ -1597,8 +1624,10 @@ function animate(ts) {
       }
       updateKotatsuCover();
     }
+    // ── 窓の外をながめる: ベッドに上がって、窓から外を見る（window_look.js）──
+    updateWindowLook(dt);
     // 家具の中に入ってしまったら、外へ出す（ちゃぶ台は、まわりを回りこむ）
-    if (ROOM_L && petBedT === 0 && petKotatsuT === 0 && PET.state !== 'bath' && petGroup.visible) {
+    if (ROOM_L && petBedT === 0 && petKotatsuT === 0 && petLookT === 0 && PET.state !== 'bath' && petGroup.visible) {
       const pp = petGroup.position;
       const t = ROOM_L.table;
       // 丸い家具（ちゃぶ台・金魚ばちの台）は、ふちに沿って すべる。まっすぐ家具へ向かっていると、押し戻されるだけで進めないので、
@@ -1694,7 +1723,8 @@ function animate(ts) {
     const O = { y: 0, rz: 0, aLx: 0, aLz: 0, aRx: 0, aRz: 0, lLx: 0, lRx: 0, hx: 0 };
     const bp = PET.bobPhase;
     const st = PET.state;
-    const atWindow = st === 'lookWindow' && petGroup.position.z < -1.0;
+    const onBedLook = st === 'lookWindow' && petLookT > 0.4; // ベッドの上から、窓の外をながめている（window_look.js）
+    const atWindow = st === 'lookWindow' && !windowLook && petGroup.position.z < -1.0;
     if (st === 'sleep' && petBedSleep) {
       // ベッドで眠る: あおむけで、頭をまくらの方（画面の左）へ。体には かけ布団がかかる
       T.rx = -1.57; T.rz = 1.57; T.aLz = -0.15; T.aRz = 0.15;
@@ -1763,6 +1793,10 @@ function animate(ts) {
     } else if (st === 'hopping') {
       // ぴょんぴょん跳ねる＋腕を広げる（跳ねる高さは、下の petHopAmt の所で足す）
       T.aLz = -1.3; T.aRz = 1.3; T.aLx = -0.2; T.aRx = -0.2;
+    } else if (onBedLook) {
+      // ベッドの上でつま先立ちして、窓のふちに両手をかけて外をのぞく
+      T.y = 0.07; T.aLx = -1.7; T.aRx = -1.7; T.aLz = -0.1; T.aRz = 0.1; T.hx = -0.12;
+      O.hx = Math.sin(bp * 0.13) * 0.08;
     } else if (atWindow) {
       // 窓の近くに着いたら背伸びして外を見る（つま先立ち＋両手を上げて見上げる）
       if (!PET.windowArrived) {
@@ -1878,6 +1912,11 @@ function animate(ts) {
       } else if (st === 'eat' && petEatSeat && snackMesh) {
         // 食べている間は、おやつの方へ顔を向ける
         hy = Math.max(-0.6, Math.min(0.6, angDiff(Math.atan2(snackMesh.position.x - petGroup.position.x, snackMesh.position.z - petGroup.position.z), petGroup.rotation.y)));
+      } else if (onBedLook) {
+        // 雲や、外を通るペットを さがすように、ゆっくり左右を見る
+        hy = Math.sin(bp * 0.1) * 0.35;
+        hz = Math.sin(bp * 0.16) * 0.09;
+        kH = 1 - Math.exp(-dt * 3);
       } else if (st === 'idle' || st === 'sitting') {
         // ゆっくり横を見る＋たまに首を傾げる
         hy = Math.sin(bp * 0.4) * 0.25;
@@ -1974,7 +2013,7 @@ function animate(ts) {
     else if (h >= 18 && h < 20) { skyColor = 0x4a5080; skyOpacity = 0.7; }
     else { skyColor = 0x1a1a3e; skyOpacity = 0.8; }
     windowGlass.material.color.setHex(0xffffff);
-    windowGlass.material.opacity = 0.1;
+    windowGlass.material.opacity = 0.1 * (1 - lookDim);
     // 窓の外の景色（window_view.js）があるときは、景色を描き直して、その空の色を ドアの外と背景に使う
     updateWindowPasser(dt); // 窓の外を通る、ほかの人のペット（景色を描き直す前に、ペットの絵を用意する）
     const view = (windowSky && windowSky.material.map && typeof WINDOW_VIEW !== 'undefined') ? WINDOW_VIEW.update() : null;
@@ -1988,7 +2027,8 @@ function animate(ts) {
   }
 
   // 訪問ペットの滞在アニメーション（自分のペットに付いて歩く・一緒に遊ぶ）
-  if (visitorGroup && visitorStaying && petGroup && typeof PET !== 'undefined' && !PET.delivering) {
+  if (updateGuestLook(dt)) { /* いっしょに窓の外を見に行く間は、window_look.js が動かす */
+  } else if (visitorGroup && visitorStaying && petGroup && typeof PET !== 'undefined' && !PET.delivering) {
     let tx, tz;
     if (playMode && throwBall) {
       // ボール投げ中は一緒にボールを追いかける（少しずらした位置へ）
@@ -2164,6 +2204,8 @@ function clockBox() {
   const cam = camera.clone(), v = new THREE.Vector3(), c = clockHourHand.position, R = 0.27; // R は 時計の枠の外がわの半径
   cam.position.copy(camHome.pos);
   cam.lookAt(camHome.look);
+  cam.fov = camHome.fov;
+  cam.updateProjectionMatrix();
   cam.updateMatrixWorld();
   const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
   for (let i = 0; i < 16; i++) {
@@ -2589,6 +2631,7 @@ function updateBedBlanket() {
 
 // ベッドで眠っていたら、その場で起こして、ベッドの横に立たせる（おとなりが来た・メールを届けに行く、など、すぐ動くとき）
 function petLeaveBedNow() {
+  leaveWindowLookNow(); // 窓の外をながめていたら、やめてベッドから下ろす（window_look.js）
   // こたつで寝転がっていたときも、その場で起こして、こたつ布団のふちに立たせる
   if (ROOM_L && ROOM_L.kLie && (petKotatsuLie || petKotatsuT > 0)) {
     const K = ROOM_L.kLie;
@@ -2649,6 +2692,7 @@ function startWatering() {
 function onRoomClick3D(e) {
   if (typeof PET !== 'undefined' && PET.delivering) return;
   if (bathGroup) { bathTapAt = performance.now(); return; } // おふろの間は、あわが ふえる
+  if (windowLook) return; // 窓の外をながめている間は、歩かせない（2回続けて押すと、onZoomTap が もとの見え方に戻す）
   // ボール投げモード中・なでなでモード中は歩行させない
   if (playMode || pettingMode) return;
   // 届けに来たペットを押したら、なでる（自分のペットは歩かせない）
@@ -3811,6 +3855,8 @@ function startWindowPasser(next) {
     scene.add(amb); scene.add(sun);
     passerGL = { renderer, scene, camera, amb, sun };
   }
+  const px = windowLook ? PASSER_PX * 2 : PASSER_PX; // 窓の外を大きく見ている間は、細かく描く
+  if (passerGL.renderer.domElement.width !== px) passerGL.renderer.setSize(px, px, false);
   const g = buildVisitorPet(next.color, next.animal);
   g.rotation.y = next.dir * 1.0; // 進む方（1 = 右 / -1 = 左）を向く（顔が見えるよう、少し こちらを向く）
   if (g.userData.letter) { // 手紙を こちらへ向けて、遠くからでも見える大きさにする
@@ -4148,6 +4194,7 @@ function visitorPetArrive(petColor, petName, callback, petAnimal, info) {
   }
 
   function visitorLeave() {
+    if (guestLookT > 0) { setTimeout(visitorLeave, 100); return; } // 窓の外を見ていたら、ベッドから下りるのを待つ
     // 座っていたら、立ってから帰る
     const vu = visitorGroup.userData;
     if (vu.legL) { vu.legL.rotation.x = 0; vu.legR.rotation.x = 0; }

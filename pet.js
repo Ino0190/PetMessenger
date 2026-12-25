@@ -301,6 +301,8 @@ function autoAction() {
   // ベッドや こたつから出る途中（立ち上がるまでの 0.6秒ほど）は、次のしぐさを始めない。
   // 途中で始めると、room.js が出る動きを切り上げるので、宙に浮いた高さから床へ パッと落ちて見える
   if ((typeof petBedT !== 'undefined' && petBedT > 0) || (typeof petKotatsuT !== 'undefined' && petKotatsuT > 0)) return;
+  // 窓の外をながめに行くところ・ベッドから下りる途中も、始めない（window_look.js）
+  if (windowLook || petLookT > 0) return;
   // 寝ている/横になっている/読書・水やり中なら何もしない（stateTimerで自然に起きるのを待つ）
   if (PET.state === 'sleep' || PET.state === 'lyingOnRug' || PET.state === 'sitting'
     || PET.state === 'reading' || PET.state === 'watering' || PET.state === 'fish') return;
@@ -441,7 +443,8 @@ function noteEvent(kind, data) {
   const d = data || {};
   const ev = { t: Date.now(), k: kind };
   ['who', 'pet', 'sky', 'part'].forEach((f) => { if (d[f]) ev[f] = String(d[f]).slice(0, 60); });
-  if (!d.guide) noteLetterEvent(ev); // 案内役が来たことは、日記にだけ書く
+  // 案内役が来たことは、日記にだけ書く（来た日は、「だれも あそびに こない」という手紙も書かない）
+  if (!d.guide) noteLetterEvent(ev); else PET.lastFriendAt = ev.t;
   if (PET.events.some((o) => o.k === ev.k && (o.who || '') === (ev.who || '') && (o.pet || '') === (ev.pet || ''))) return;
   PET.events.push(ev);
   if (PET.events.length > 30) PET.events.shift();
