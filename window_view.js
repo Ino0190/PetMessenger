@@ -277,12 +277,12 @@
       }
     }
 
-    // 部屋の方で使う知らせ（ドアの外と背景の色、日記に書く言葉）
+    // 部屋の方で使う知らせ（ドアの外と背景の色、メモに書く言葉）
     const m = mix(s.top, s.bot, 0.3); // 空の上の方の色に寄せる（まん中の色だと、夕方に にごった色になった）
     const part = c.hour >= c.sr - 0.5 && c.hour < c.sr + 2.5 ? 'morning' : c.hour >= c.ss - 1.2 && c.hour < c.ss + 0.6 ? 'evening' : dark > 0.6 ? 'night' : 'day';
     lastInfo = {
       skyHex: (Math.round(m[0]) << 16) | (Math.round(m[1]) << 8) | Math.round(m[2]),
-      sky: w.kind === 'clear' && w.cloud >= 0.45 ? 'cloud' : w.kind, // 日記では、雲が多い晴れも「くもり」と書く
+      sky: w.kind === 'clear' && w.cloud >= 0.45 ? 'cloud' : w.kind, // メモでは、雲が多い晴れも「くもり」と書く
       part, season: c.season, dark,
     };
     return lastInfo;

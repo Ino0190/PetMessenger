@@ -1803,7 +1803,7 @@ function animate(ts) {
         // 窓に着いた瞬間から、外を見ている時間を数えはじめる
         PET.windowArrived = true;
         PET.stateTimer = GESTURE_SEC.lookWindow;
-        // 外の天気を、頭の上の絵文字で出して、日記にも書く
+        // 外の天気を、頭の上の絵文字で出して、メモの材料にも残す
         const seen = (typeof WINDOW_VIEW !== 'undefined') ? WINDOW_VIEW.info() : null;
         if (seen) { PET.reaction = WINDOW_VIEW.emoji(); PET.reactionTimer = 2; }
         if (typeof noteEvent === 'function') noteEvent('window', seen ? { sky: seen.sky, part: seen.part } : null);
@@ -1966,6 +1966,7 @@ function animate(ts) {
   // 気持ちの絵文字を、頭の上に出す（描いた直後なので、頭の位置が最新になっている）
   updateReactionBubble();
   updateVisitorBubble();
+  updateMemoBtn(); // 机の上のメモの印（pet_memo.js）
   updatePetTalk(dt);
   updateFishBowl(dt);
 
@@ -2698,6 +2699,9 @@ function onRoomClick3D(e) {
   // 届けに来たペットを押したら、なでる（自分のペットは歩かせない）
   if (visitorGroup && visitorStaying && visitorInfo && !visitorCare.pet && hitVisitor(e)) { careVisitor('pet'); return; }
 
+  // 机の上のメモを押したら、読む（pet_memo.js）
+  if (memoPaper && !(ballDragging) && hitObject(e, memoPaper.group)) { openMemo(); return; }
+
   // ポーズ中ならまず起き上がる
   if (typeof PET !== 'undefined') {
     const wasPosing = PET.state === 'lyingOnRug' || PET.state === 'sitting' || PET.state === 'hopping' || PET.state === 'stretch' || PET.state === 'lookWindow'
@@ -2916,7 +2920,7 @@ function onThrowClick(e) {
   throwBall.position.set(petGroup.position.x, 0.1, petGroup.position.z + 0.3);
   throwBall.castShadow = true;
   scene.add(throwBall);
-  if (typeof noteEvent === 'function') noteEvent('play'); // ボールを投げてもらったら、日記に書く
+  if (typeof noteEvent === 'function') noteEvent('play'); // ボールを投げてもらったら、メモの材料にする
 
   const ballStart = throwBall.position.clone();
   const S = ROOM_SIZE / 2 - 0.3;

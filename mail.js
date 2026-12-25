@@ -120,9 +120,9 @@ if (typeof finishStoreMove === 'function') finishStoreMove(); // 新しい名前
 const MAIL_STORE = {
   inbox: [],
   sent: loadStoredList('petmessenger_sent'),
-  letters: loadStoredList('petmessenger_letters'), // 自分のペットからの手紙。人からのメールの枠（新しい50件）を使わないよう、ブラウザの中だけに置く
+  letters: loadStoredList('petmessenger_letters'), // 案内役のハコブの手紙（と、前に届いた ペットからの手紙）。人からのメールの枠（新しい50件）を使わないよう、ブラウザの中だけに置く
 };
-const LETTERS_MAX = 40; // ペットからの手紙と、案内役のハコブからの手紙
+const LETTERS_MAX = 40;
 
 // ブラウザの中に保存した一覧を読む（無いとき、こわれているときは 空の一覧）
 function loadStoredList(key) {
@@ -198,7 +198,7 @@ function startNextVisit() {
     scheduleVisit(1500);
   }, v.petAnimal, {
     uid: v.uid, ownerName: v.ownerName, petName: v.petName, waiting: inside,
-    // 手紙を渡したら、このメールの訪問は 終わったことにして、日記に書く
+    // 手紙を渡したら、このメールの訪問は 終わったことにして、メモの材料に残す
     onLetter: () => {
       v.handed = true;
       markVisitSeen(v.ids);
@@ -318,7 +318,7 @@ function startInboxListener() {
         // 初回ロード完了
         inboxInitialized = true;
         console.log('[PetMessenger] 受信箱初期化完了:', MAIL_STORE.inbox.length, '件');
-        // 画面を閉じている間に届いていた「かわいがってもらった知らせ」を受け取る（日記に書く。画面の知らせは出さない）
+        // 画面を閉じている間に届いていた「かわいがってもらった知らせ」を受け取る（メモの材料に残す。画面の知らせは出さない）
         MAIL_STORE.inbox.forEach((m) => { if (m.care && (!myRoom || m.room === myRoom)) receiveCare(m.id, m, false); });
         queueAwayVisits();
         renderMailList();
@@ -354,7 +354,7 @@ function startInboxListener() {
 // ── 届けた先で かわいがってもらう ──
 // メールを届けに来たペットを、受け取った人が なでたり おやつをあげたりすると（room.js の careVisitor）、
 // 送り主の受信箱に「かわいがってもらった知らせ」（care: 'pet' か 'snack'）が届く。
-// 送り主の側では、自分のペットからの知らせとして出し、日記にも書く。
+// 送り主の側では、自分のペットからの知らせとして出し、ペットのメモの材料にもする。
 
 // かわいがってくれた人の呼び方（名前が無いときは、ペットの名前で呼ぶ）
 function careGiverLabel(ownerName, petName) {
@@ -393,7 +393,7 @@ async function sendCare(kind, info) {
 }
 
 // 「かわいがってもらった知らせ」を受け取る。同じ知らせは1回だけ数える（番号を PET.careSeen に残す）。
-// live = いま届いた（画面に知らせを出して、ペットがよろこぶ）/ false = 閉じている間に届いていた（日記に書くだけ）
+// live = いま届いた（画面に知らせを出して、ペットがよろこぶ）/ false = 閉じている間に届いていた（メモの材料に残すだけ）
 function receiveCare(id, msg, live) {
   if (typeof PET === 'undefined' || !id) return;
   if (!Array.isArray(PET.careSeen)) PET.careSeen = [];
@@ -600,17 +600,6 @@ function renderMailList() {
     items = visibleInbox();
   } else if (currentTab === 'sent') {
     items = MAIL_STORE.sent;
-  } else if (currentTab === 'diary') {
-    list.innerHTML = (typeof PET === 'undefined' || PET.diary.length === 0)
-      ? '<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.3)">まだ にっきは ないよ</div>'
-      : PET.diary.map(d => `
-        <div class="mail-item">
-          <div class="from">📔 ${esc(PET.name)}のにっき</div>
-          <div class="subject">${esc(d.text)}</div>
-          <div class="time">${esc(d.date)}</div>
-        </div>
-      `).join('');
-    return;
   }
 
   if (items.length === 0) {
@@ -665,20 +654,20 @@ async function openMail(tab, index) {
   // ほかの人から届いた手紙には、返事を書くボタンを付ける
   const canReply = tab === 'inbox' && !mail.fromPet && !mail.care && !mail.guide && mail.from && mail.from !== myUserId;
   const bigBtn = 'type="button" class="send-btn" style="margin-top:14px;font-size:17px;font-family:inherit"';
-  const el = document.getElementById('diaryContent');
+  const el = document.getElementById('letterContent');
   // 色の丸は、知らせをくれたペットの色（「かわいがってもらった知らせ」は 自分のペットの色）
   const petColor = safeColor(mail.care ? myPetColor : mail.fromPetColor);
   el.innerHTML = `
     <p style="margin-bottom:4px;font-size:18px"><strong>${esc(fromLabel)} ${esc(fromName)}${mail.guide ? '' : 'さん'}から</strong></p>
     ${petColor ? `<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${petColor};margin-right:4px;vertical-align:middle;"></span>` : ''}
     <p style="font-size:14px;color:#a0855a;margin-bottom:10px">${esc(dateStr)}</p>
-    <p style="white-space:pre-wrap;font-size:16px;${mail.guide ? 'word-break:keep-all;overflow-wrap:anywhere' : ''}">${esc(mail.body)}</p>
+    <p style="white-space:pre-wrap;font-size:16px;${mail.guide || mail.fromPet ? 'word-break:keep-all;overflow-wrap:anywhere' : ''}">${esc(mail.body)}</p>
     ${mail.guide ? guideLetterButtons(mail, bigBtn) : ''}
     ${canReply ? '<button ' + bigBtn + ' onclick="replyToOpened()">✏️ へんじを かく</button>' : ''}
   `;
   if (mail.guide) guideLog('read');
-  document.querySelector('.diary-card h3').textContent = mail.bottle ? '🍾 ボトルメール' : '📮 メール';
-  document.getElementById('diaryOverlay').classList.add('show');
+  document.querySelector('.letter-card h3').textContent = mail.bottle ? '🍾 ボトルメール' : '📮 メール';
+  showLetterCard(false);
   renderMailList();
   refreshVisitorCard(); // 札の「よむ」を「よんだよ」に変える
 }
@@ -721,7 +710,7 @@ const MAIL_HINT = 'メッセージを書いてね...';
 function replyToOpened() {
   const m = openedMail;
   if (!m) return;
-  closeDiary();
+  closeLetter();
   const target = { uid: m.from, petName: m.fromPetName || '', ownerName: m.fromOwnerName || '', petAnimal: m.fromPetAnimal || '' };
   // コードのないURLで開いているときは、手紙が書かれた部屋のURLに移ってから書く（相手には、その部屋の手紙だけが見えるため）
   if (m.room && m.room !== myRoom) {
@@ -755,8 +744,6 @@ function switchTab(tab, btn) {
   currentTab = tab;
   document.querySelectorAll('.mail-tabs button').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
-  // 日記を開くときは、たまっている出来事を 先に日記へ書く（書いたときは、flushDiary が一覧を描き直す）
-  if (tab === 'diary' && typeof flushDiary === 'function' && flushDiary(true)) return;
   renderMailList();
 }
 
@@ -1110,39 +1097,14 @@ async function sendMailToAll(body) {
   return true;
 }
 
-// ペットからの手紙。1日に1通まで。何を書くかは pet.js の writePetLetter が、本当にあった出来事から決める。
-// 前は データベースの受信箱に入れていたが、人からのメールを一覧から押し出してしまうので、ブラウザの中だけに置く
+// 案内役のハコブの手紙は、データベースには入れず、ブラウザの中だけに置く（前は ペットからの手紙も ここに入れていた。いまは机の上のメモ。pet_memo.js）
 function saveLetters() {
   localStorage.setItem('petmessenger_letters', JSON.stringify(MAIL_STORE.letters));
 }
-// ブラウザの中の手紙を1通ふやして、一覧に出す（自分のペットの手紙と、案内役の手紙）
+// ブラウザの中の手紙を1通ふやして、一覧に出す
 function addLetter(mail) {
   MAIL_STORE.letters.unshift(mail);
   MAIL_STORE.letters = MAIL_STORE.letters.slice(0, LETTERS_MAX);
   saveLetters();
   renderMailList();
 }
-function checkPetLetter() {
-  if (!myUserId || typeof PET === 'undefined' || typeof writePetLetter !== 'function') return;
-  // 画面が見えていない間、おでかけの間、ほかのペットが来ている間は、あとにする（知らせが重ならないように）
-  if (document.hidden || PET.delivering || visitNow || visitQueue.length) return;
-  const letter = writePetLetter();
-  if (!letter) return;
-  const now = new Date();
-  addLetter({
-    id: 'letter_' + now.getTime(),
-    fromPetName: myPetName,
-    fromPetColor: myPetColor,
-    subject: letter.text.substring(0, 20) + (letter.text.length > 20 ? '...' : ''),
-    body: (myOwnerName ? myOwnerName + 'さんへ\n\n' : '') + letter.text + '\n\n' + myPetName + 'より',
-    date: now.toISOString(),
-    read: false,
-    fromPet: true,
-    local: true,
-  });
-  showToast('📮 ' + myPetName + 'から おてがみが きたよ！');
-  if (typeof SFX !== 'undefined') SFX.play('mail');
-  PET.reaction = '✉️';
-  PET.reactionTimer = 1.5;
-}
-setInterval(checkPetLetter, 20000);

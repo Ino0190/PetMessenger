@@ -212,13 +212,13 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
 #roomUrlBox.look { animation: look 1s ease-in-out 4; }
 @keyframes look { 50% { border-color: #ec4899; box-shadow: 0 0 0 3px rgba(236,72,153,0.45); } }
 
-/* 日記モーダル */
-.diary-overlay {
+/* 手紙を開いた画面 */
+.letter-overlay {
   position: fixed; inset: 0; background: rgba(0,0,0,0.6);
   display: none; align-items: center; justify-content: center; z-index: 100;
 }
-.diary-overlay.show { display: flex; }
-.diary-card {
+.letter-overlay.show { display: flex; }
+.letter-card {
   background: #fefcf3;
   background-image: repeating-linear-gradient(transparent, transparent 31px, #c8d8e4 31px, #c8d8e4 32px);
   background-position: 0 60px;
@@ -228,16 +228,45 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; /* 長い手紙でも、下のボタンまで届くように */
 }
 /* 綴じ穴 */
-.diary-card::before {
+.letter-card::before {
   content: ''; position: absolute; left: 18px; top: 30px; bottom: 30px; width: 2px;
   background: repeating-linear-gradient(to bottom, transparent, transparent 20px, #d4b896 20px, #d4b896 22px, transparent 22px, transparent 40px);
 }
-.diary-card h3 { font-size: 22px; color: #5a4a3a; margin-bottom: 16px; font-style: italic; }
-.diary-card p { font-size: 18px; color: #4a3a2a; line-height: 32px; }
-.diary-card .close-diary {
+.letter-card h3 { font-size: 22px; color: #5a4a3a; margin-bottom: 16px; font-style: italic; }
+.letter-card p { font-size: 18px; color: #4a3a2a; line-height: 32px; }
+.letter-card .close-letter {
   position: absolute; top: 2px; right: 2px; padding: 10px; background: none; border: none;
   font-size: 18px; line-height: 1; cursor: pointer; color: #8a7a6a; /* まわり 10px も 押せる所にしてある */
 }
+
+/* ペットのメモ（黄色い紙を テープで はった見た目）。中身は pet_memo.js の openMemo が入れる */
+.letter-card.memo {
+  background: #fff3a0; border-left: none; border-radius: 2px; padding: 40px 26px 24px; max-width: 330px; width: 84%;
+  transform: rotate(-1.6deg); overflow: visible; box-shadow: 0 18px 44px rgba(0,0,0,0.4);
+}
+.letter-card.memo::before {
+  left: 50%; top: -13px; bottom: auto; width: 96px; height: 26px; margin-left: -48px; transform: rotate(2.5deg);
+  background: rgba(255,255,255,0.62); box-shadow: 0 1px 3px rgba(0,0,0,0.12);
+}
+.letter-card.memo h3 { font-size: 21px; font-style: normal; color: #6b5020; margin-bottom: 12px; }
+.letter-card.memo p, .letter-card.memo li { word-break: keep-all; overflow-wrap: anywhere; color: #4a3a1a; }
+.letter-card.memo .memo-head { font-size: 16px; font-weight: 700; line-height: 1.6; color: #a07c30; }
+.letter-card.memo ul { list-style: none; margin: 4px 0 14px; padding: 0; }
+.letter-card.memo li { position: relative; padding: 4px 0 4px 20px; font-size: 18px; line-height: 1.55; }
+.letter-card.memo li::before { content: '・'; position: absolute; left: 0; }
+.letter-card.memo .memo-honest { padding: 12px 54px 4px 0; border-top: 2px dashed rgba(160,124,48,0.35); font-size: 15px; line-height: 1.7; color: #7a5f2a; }
+.letter-card.memo .paw { position: absolute; right: 18px; bottom: 16px; width: 44px; height: 44px; transform: rotate(16deg); opacity: 0.9; }
+/* まだ読んでいないメモの上に出す印。場所は pet_memo.js の updateMemoBtn が毎コマ決める */
+.memo-btn {
+  position: absolute; left: 0; top: 0; z-index: 7; display: none; width: 48px; height: 56px; padding: 0; border: none; background: none; cursor: pointer;
+}
+.memo-btn.show { display: block; }
+.memo-btn span {
+  display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin: 0 auto 10px; border-radius: 50%;
+  background: #fff; font-size: 21px; line-height: 1; box-shadow: 0 3px 10px rgba(0,0,0,0.28); position: relative; animation: memoBob 1.1s ease-in-out infinite alternate;
+}
+.memo-btn span::after { content: ''; position: absolute; left: 50%; bottom: -6px; margin-left: -6px; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid #fff; }
+@keyframes memoBob { from { transform: translateY(0); } to { transform: translateY(-5px); } }
 
 /* 配達の知らせ（下のボタンのすぐ上）。部屋は暗くしないので、窓の外を走っていくところが見える */
 .mode-banner.mode-delivery { background: rgba(20,20,40,0.88); }
@@ -383,6 +412,8 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
     <div class="pet-reaction" id="visitorReaction" aria-hidden="true"></div>
     <div class="pet-talk" id="petTalk" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
     <div class="pet-talk" id="visitorTalk" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
+    <!-- まだ読んでいない ペットのメモの印（pet_memo.js） -->
+    <button type="button" class="memo-btn" id="memoBtn" onclick="openMemo()"><span aria-hidden="true">📝</span></button>
     <button type="button" class="sound-btn" id="soundBtn" onclick="toggleSound()" aria-label="おとを けす">🔊</button>
     <!-- 読んでいない手紙があるときだけ出す。押すと、古いものから その場で読める（mail.js の updateLetterBtn・readFromRoom） -->
     <button type="button" class="letter-btn" id="letterBtn" onclick="readFromRoom()"><span aria-hidden="true">💌</span><span class="count" id="letterCount" aria-hidden="true"></span></button>
@@ -401,7 +432,6 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
       <button onclick="petAction('pet')"><span class="emoji">🤚</span><span class="label">なでる</span></button>
       <button onclick="petAction('bath')"><span class="emoji">🛁</span><span class="label">おふろ</span></button>
       <button onclick="petAction('play')"><span class="emoji">🎾</span><span class="label">あそぶ</span></button>
-      <button onclick="showDiary()"><span class="emoji">📔</span><span class="label">にっき</span></button>
     </div>
     <!-- ボール遊び・なでる の間だけ出す知らせ（下のボタンのすぐ上）。文は room.js の enterPlayMode と pet.js の enterPettingMode が入れる -->
     <div class="mode-banner mode-ball" id="playBanner">
@@ -428,7 +458,6 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
       <div class="mail-tabs">
         <button class="active" onclick="switchTab('inbox',this)">受信</button>
         <button onclick="switchTab('sent',this)">送信済</button>
-        <button onclick="switchTab('diary',this)">ひみつ日記</button>
       </div>
     </div>
     <div class="mail-list" id="mailList"></div>
@@ -454,12 +483,12 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   </div>
 </div>
 
-<!-- 日記モーダル -->
-<div class="diary-overlay" id="diaryOverlay">
-  <div class="diary-card">
-    <button class="close-diary" onclick="closeDiary()">✕</button>
-    <h3>📔 ミハルのひみつにっき</h3>
-    <div id="diaryContent"></div>
+<!-- 手紙を開いた画面 -->
+<div class="letter-overlay" id="letterOverlay">
+  <div class="letter-card">
+    <button class="close-letter" onclick="closeLetter()">✕</button>
+    <h3>📮 メール</h3>
+    <div id="letterContent"></div>
   </div>
 </div>
 
@@ -587,6 +616,7 @@ moveOldStore();
 <script src="bath_room.js"></script>
 <script src="window_look.js"></script>
 <script src="pet.js"></script>
+<script src="pet_memo.js"></script>
 <script src="guide.js"></script>
 <script src="guide_letters.js"></script>
 <script src="mail.js"></script>
@@ -878,6 +908,7 @@ function confirmSetup() {
   // 案内役のペットが、最初の一通を届けに来る
   reserveGuide();
   initGuide();
+  initPetMemo();
 }
 function showSetup() {
   const overlay = document.getElementById('setupOverlay');
@@ -927,6 +958,7 @@ window.addEventListener('load', () => {
     initPet();
     initMail();
     initGuide();
+    initPetMemo();
   }
 });
 </script>

@@ -43,7 +43,7 @@ const POST_SEASON = {
   autumn: ['おちばの うえを はしると、かさかさ いって たのしいよ。'],
   winter: ['さむいけど、はしると ぽかぽかに なるよ。', 'ふゆの やまは、ゆきで まっしろだよ。'],
 };
-// 自分のペットが、きょう 部屋でしたこと（PET.letterEvents にあるものだけを書く）
+// 自分のペットが、きょう 部屋でしたこと（PET.letterEvents にあるものだけを書く。pet_memo.js の noteEvent が ためる）
 const POST_PET = {
   fishFeed: 'そういえば、{pet}が きんぎょに えさを あげてるのが、まどから みえたよ。',
   fishLook: 'そういえば、{pet}が きんぎょを じっと みてるのが、まどから みえたよ。',
@@ -274,7 +274,7 @@ function guideLetterButtons(mail, bigBtn) {
   return '<button ' + bigBtn + ' ' + toGuide + '✏️ へんじを かく</button>' + (roomUsers.length ? '' : '<button ' + small + ' ' + toFriend);
 }
 function replyToGuide() {
-  closeDiary();
+  closeLetter();
   addGuideOption();
   document.getElementById('mailTo').value = GUIDE_UID;
   updateGuideNote();

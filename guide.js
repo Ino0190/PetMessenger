@@ -42,12 +42,12 @@ function guideLog(step) {
 function showGuideLog() {
   const log = readGuideLog();
   const after = (ms) => ms < 60000 ? Math.round(ms / 1000) + '秒後' : ms < 3600000 ? Math.floor(ms / 60000) + '分' + Math.round(ms % 60000 / 1000) + '秒後' : new Date(log.arrive + ms).toLocaleString('ja-JP');
-  document.querySelector('.diary-card h3').textContent = '最初の一通の記録';
-  document.getElementById('diaryContent').innerHTML = GUIDE_STEPS.map(([step, label]) => {
+  document.querySelector('.letter-card h3').textContent = '最初の一通の記録';
+  document.getElementById('letterContent').innerHTML = GUIDE_STEPS.map(([step, label]) => {
     const when = !log[step] ? 'まだ' : step === 'arrive' ? new Date(log.arrive).toLocaleString('ja-JP') : after(log[step] - log.arrive);
     return '<p style="display:flex;justify-content:space-between;gap:12px;font-size:15px;' + (log[step] ? '' : 'opacity:0.45;') + '"><span>' + esc(label) + '</span><span style="white-space:nowrap">' + esc(when) + '</span></p>';
   }).join('');
-  document.getElementById('diaryOverlay').classList.add('show');
+  showLetterCard(false);
 }
 
 // ── 案内役が来る ──
@@ -120,7 +120,7 @@ function guideArrive(look) {
 // 案内役の手紙の いちばん下のボタン。まだ だれともつながっていないときは、つながるURLを作って その画面に移り、そこで書けるようにする
 function writeToSomeone() {
   guideLog('write');
-  closeDiary();
+  closeLetter();
   if (!myRoom) {
     localStorage.setItem('petmessenger_writeNext', '1');
     createRoomUrl();

@@ -113,7 +113,7 @@ function updateWindowLook(dt) {
       if (!W.landed) {
         W.landed = true;
         if (typeof SFX !== 'undefined') SFX.play('sit');
-        // 外の天気を、頭の上の絵文字で出して、日記にも書く（ペットが自分で窓を見に行ったときと同じ）
+        // 外の天気を、頭の上の絵文字で出して、メモの材料にも残す（ペットが自分で窓を見に行ったときと同じ）
         const seen = WINDOW_VIEW.info();
         if (seen) { PET.reaction = WINDOW_VIEW.emoji(); PET.reactionTimer = 2; }
         if (typeof noteEvent === 'function') noteEvent('window', seen ? { sky: seen.sky, part: seen.part } : null);
