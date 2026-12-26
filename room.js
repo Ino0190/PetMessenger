@@ -1190,6 +1190,8 @@ function petDarkColor(colorNum) {
 // 関節（頭・両うで・両足）は、今までの形と同じ名前で返すので、動きのコードはそのまま使える。
 // しっぽを振る どうぶつ（ネコ・イヌ）は、しっぽの付け根の関節も返す（tail）
 function buildPetFromModel(parent, animal, colorNum) {
+  // もちは形のデータではなく、pet_mochi.js がプリミティブで組み立てる（色はクリーム色固定）
+  if (animal === 'mochi' && typeof buildMochiPet === 'function') return buildMochiPet(parent);
   if (PET_MODEL_OFF) return null;
   const model = window.PET_MODELS && window.PET_MODELS[animal];
   const geos = petModelGeometries(animal);
@@ -1276,6 +1278,13 @@ function buildPet3D() {
     petWhiteL = built.whiteL; petWhiteR = built.whiteR;
     // しっぽの関節があるどうぶつ（ネコ・イヌ）は、animate が しっぽを ゆらす
     if (built.tail) { petGroup.userData.tailJoint = built.tail; petGroup.userData.tailType = petAnimal; }
+    // もちは腕が長いので、休むときの腕の開きを小さめにする
+    if (built.armRestZ) {
+      POSE_NEUTRAL.aLz = -built.armRestZ;
+      POSE_NEUTRAL.aRz = built.armRestZ;
+      petPose.aLz = -built.armRestZ;
+      petPose.aRz = built.armRestZ;
+    }
     petGroup.position.set(0, 0, 0.5);
     return;
   }
@@ -3931,9 +3940,10 @@ function buildVisitorPet(hexColor, animal) {
     if (built.tail) { group.userData.tailJoint = built.tail; group.userData.tailType = animal; } // 部屋にいる間、しっぽを ゆらす
     group.userData.armL = built.armL; // おやつを食べるとき、両手を前へ出す
     group.userData.armR = built.armR;
-    // 自分のペットと同じく、腕を少し開いて立つ
-    built.armL.rotation.z = -0.35;
-    built.armR.rotation.z = 0.35;
+    // 自分のペットと同じく、腕を少し開いて立つ（もちは腕が長いので開きは小さめ）
+    const armRest = built.armRestZ || 0.35;
+    built.armL.rotation.z = -armRest;
+    built.armR.rotation.z = armRest;
     group.userData.letter = makeVisitorLetter();
     group.add(group.userData.letter);
     return group;

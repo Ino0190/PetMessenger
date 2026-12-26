@@ -733,7 +733,7 @@ function addReplyOption() {
   if (!replyTarget || [...select.options].some((o) => o.value === replyTarget.uid)) return;
   const opt = document.createElement('option');
   opt.value = replyTarget.uid;
-  opt.textContent = (replyTarget.petAnimal === 'cat' ? '🐱' : replyTarget.petAnimal === 'dog' ? '🐶' : '🐻') + ' ' + (replyTarget.ownerName ? replyTarget.ownerName + 'さんの' : '') + replyTarget.petName;
+  opt.textContent = (replyTarget.petAnimal === 'cat' ? '🐱' : replyTarget.petAnimal === 'dog' ? '🐶' : replyTarget.petAnimal === 'mochi' ? '⚪' : '🐻') + ' ' + (replyTarget.ownerName ? replyTarget.ownerName + 'さんの' : '') + replyTarget.petName;
   opt.style.fontSize = '18px';
   select.appendChild(opt);
 }
@@ -755,7 +755,7 @@ function renderMyId() {
   // 既に追加済みなら何もしない
   if (document.getElementById('myIdDisplay')) return;
 
-  const animalEmoji = myPetAnimal === 'cat' ? '🐱' : myPetAnimal === 'dog' ? '🐶' : '🐻';
+  const animalEmoji = myPetAnimal === 'cat' ? '🐱' : myPetAnimal === 'dog' ? '🐶' : myPetAnimal === 'mochi' ? '⚪' : '🐻';
   const ownerLabel = myOwnerName ? myOwnerName + 'さんの' : '';
 
   const div = document.createElement('div');
@@ -815,7 +815,7 @@ function loadUserList() {
     petOutReady = true;
     roomUsers.forEach((u) => {
       u.online = isOnline(u, now);
-      const animalEmoji = u.petAnimal === 'cat' ? '🐱' : u.petAnimal === 'dog' ? '🐶' : '🐻';
+      const animalEmoji = u.petAnimal === 'cat' ? '🐱' : u.petAnimal === 'dog' ? '🐶' : u.petAnimal === 'mochi' ? '⚪' : '🐻';
       const ownerLabel = u.ownerName ? u.ownerName + 'さんの' : '';
       const opt = document.createElement('option');
       opt.value = u.id;
@@ -909,7 +909,7 @@ function renderOnlineList() {
   const countEl = document.getElementById('onlineCount');
   if (countEl) countEl.textContent = String(on.length);
   el.innerHTML = on.map((u) => {
-    const animalEmoji = u.petAnimal === 'cat' ? '🐱' : u.petAnimal === 'dog' ? '🐶' : '🐻';
+    const animalEmoji = u.petAnimal === 'cat' ? '🐱' : u.petAnimal === 'dog' ? '🐶' : u.petAnimal === 'mochi' ? '⚪' : '🐻';
     const color = safeColor(u.petColor) || '#ffb347';
     const ownerLabel = u.ownerName ? u.ownerName + 'さんの' : '';
     return '<button type="button" class="online-chip" data-uid="' + esc(u.id) + '" onclick="pickRecipient(this.dataset.uid)"'

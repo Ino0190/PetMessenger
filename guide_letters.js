@@ -92,7 +92,7 @@ function addGuideOption() {
   if (![...select.options].some((o) => o.value === GUIDE_UID)) {
     const look = guideLook(), opt = document.createElement('option');
     opt.value = GUIDE_UID;
-    opt.textContent = (look.animal === 'cat' ? '🐱' : look.animal === 'dog' ? '🐶' : '🐻') + ' ' + GUIDE_NAME;
+    opt.textContent = (look.animal === 'cat' ? '🐱' : look.animal === 'dog' ? '🐶' : look.animal === 'mochi' ? '⚪' : '🐻') + ' ' + GUIDE_NAME;
     opt.style.fontSize = '18px';
     select.appendChild(opt);
   }

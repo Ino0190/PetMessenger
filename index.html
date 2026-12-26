@@ -522,18 +522,22 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
     <p id="setupRoomNote" style="display:none; color:#f9a8d4; font-size:14px; margin-bottom:14px;">🔗 おなじ URLを ひらいた ひとと つながるよ</p>
     <!-- どうぶつ選択 -->
     <p style="color:rgba(255,255,255,0.5); font-size:14px; margin-bottom:6px;">どうぶつ</p>
-    <div id="setupAnimals" style="display:flex; gap:10px; justify-content:center; margin-bottom:14px;">
+    <div id="setupAnimals" style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-bottom:14px;">
       <button class="animal-btn" data-animal="bear" onclick="pickSetupAnimal(this)"
-        style="background:rgba(255,255,255,0.08); border:3px solid #ec4899; border-radius:16px; padding:12px 20px; cursor:pointer; font-size:32px; transition:all 0.2s;">
+        style="background:rgba(255,255,255,0.08); border:3px solid #ec4899; border-radius:16px; padding:12px 15px; cursor:pointer; font-size:30px; transition:all 0.2s;">
         🐻<div style="font-size:14px; color:#fff; margin-top:4px;">クマ</div>
       </button>
       <button class="animal-btn" data-animal="cat" onclick="pickSetupAnimal(this)"
-        style="background:rgba(255,255,255,0.08); border:3px solid transparent; border-radius:16px; padding:12px 20px; cursor:pointer; font-size:32px; transition:all 0.2s;">
+        style="background:rgba(255,255,255,0.08); border:3px solid transparent; border-radius:16px; padding:12px 15px; cursor:pointer; font-size:30px; transition:all 0.2s;">
         🐱<div style="font-size:14px; color:#fff; margin-top:4px;">ネコ</div>
       </button>
       <button class="animal-btn" data-animal="dog" onclick="pickSetupAnimal(this)"
-        style="background:rgba(255,255,255,0.08); border:3px solid transparent; border-radius:16px; padding:12px 20px; cursor:pointer; font-size:32px; transition:all 0.2s;">
+        style="background:rgba(255,255,255,0.08); border:3px solid transparent; border-radius:16px; padding:12px 15px; cursor:pointer; font-size:30px; transition:all 0.2s;">
         🐶<div style="font-size:14px; color:#fff; margin-top:4px;">イヌ</div>
+      </button>
+      <button class="animal-btn" data-animal="mochi" onclick="pickSetupAnimal(this)"
+        style="background:rgba(255,255,255,0.08); border:3px solid transparent; border-radius:16px; padding:12px 15px; cursor:pointer; font-size:30px; transition:all 0.2s;">
+        ⚪<div style="font-size:14px; color:#fff; margin-top:4px;">もち</div>
       </button>
     </div>
     <p style="color:rgba(255,255,255,0.5); font-size:14px; margin-bottom:6px;">ペットの なまえ</p>
@@ -541,7 +545,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
       style="width:100%; background:rgba(255,255,255,0.08); border:2px solid rgba(255,255,255,0.15);
       border-radius:12px; color:#fff; padding:12px 16px; font-size:20px; text-align:center;
       font-family:inherit; outline:none; margin-bottom:14px;">
-    <p style="color:rgba(255,255,255,0.5); font-size:14px; margin-bottom:6px;">いろ</p>
+    <p id="setupColorLabel" style="color:rgba(255,255,255,0.5); font-size:14px; margin-bottom:6px;">いろ</p>
     <div id="setupColors" style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-bottom:12px;">
       <button class="color-btn" data-color="#ffb347" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#ffb347;" onclick="pickSetupColor(this)"></button>
       <button class="color-btn" data-color="#e8437e" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#e8437e;" onclick="pickSetupColor(this)"></button>
@@ -550,7 +554,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
       <button class="color-btn" data-color="#33a95e" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#33a95e;" onclick="pickSetupColor(this)"></button>
       <button class="color-btn" data-color="#95603f" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#95603f;" onclick="pickSetupColor(this)"></button>
     </div>
-    <div style="display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:12px;">
+    <div id="setupCustomColorRow" style="display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:12px;">
       <label style="color:rgba(255,255,255,0.5); font-size:14px;">じぶんで えらぶ</label>
       <input type="color" id="setupCustomColor" value="#ffb347"
         style="width:36px; height:36px; border:none; border-radius:8px; cursor:pointer; background:none;"
@@ -610,6 +614,7 @@ moveOldStore();
 <script src="pet_bear.js"></script>
 <script src="pet_cat.js"></script>
 <script src="pet_dog.js"></script>
+<script src="pet_mochi.js"></script>
 <script src="room_furniture.js"></script>
 <script src="window_view.js"></script>
 <script src="room.js"></script>
@@ -680,9 +685,10 @@ function buildSetupPet(hexColor, animal) {
     const modelGroup = new THREE.Group();
     const modelBuilt = buildPetFromModel(modelGroup, animal, c);
     if (modelBuilt) {
-      // 部屋では腕を少し開いて立つので、ここでも同じ角度にしておく
-      modelBuilt.armL.rotation.z = -0.35;
-      modelBuilt.armR.rotation.z = 0.35;
+      // 部屋では腕を少し開いて立つので、ここでも同じ角度にしておく（もちは腕が長いので開きは小さめ）
+      const armRest = modelBuilt.armRestZ || 0.35;
+      modelBuilt.armL.rotation.z = -armRest;
+      modelBuilt.armR.rotation.z = armRest;
       add(modelGroup);
       return;
     }
@@ -874,9 +880,22 @@ function pickSetupAnimal(btn) {
   updateSetupPreview();
 }
 // どうぶつに合わせて、色の候補を出し入れする。選んでいた色が使えなくなったら、はじめの色に戻す
+// もちはクリーム色固定なので、色の候補そのものを出さない
 function updateSetupColors() {
+  const isMochi = setupAnimal === 'mochi';
   const skip = setupAnimal === 'bear' ? BEAR_SKIP_COLOR : '';
-  document.querySelectorAll('.color-btn').forEach((b) => { b.style.display = b.dataset.color === skip ? 'none' : ''; });
+  document.querySelectorAll('.color-btn').forEach((b) => { b.style.display = (isMochi || b.dataset.color === skip) ? 'none' : ''; });
+  document.getElementById('setupColorLabel').style.display = isMochi ? 'none' : '';
+  document.getElementById('setupCustomColorRow').style.display = isMochi ? 'none' : 'flex';
+  if (isMochi) {
+    setupColor = window.MOCHI_COLOR || '#f0dfc2';
+    document.getElementById('setupCustomColor').value = setupColor;
+  } else if (setupColor.toLowerCase() === (window.MOCHI_COLOR || '#f0dfc2')) {
+    // もちから戻ってきたら、はじめの色に戻す
+    setupColor = '#ffb347';
+    document.getElementById('setupCustomColor').value = setupColor;
+    document.querySelectorAll('.color-btn').forEach((b) => { b.style.borderColor = b.dataset.color === setupColor ? '#fff' : 'transparent'; });
+  }
   if (setupColor.toLowerCase() === skip) pickSetupColor(document.querySelector('.color-btn'));
 }
 function confirmSetup() {

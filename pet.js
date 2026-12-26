@@ -355,7 +355,7 @@ function savePet() {
 function petEnding() {
   let animal = 'bear';
   try { animal = (JSON.parse(localStorage.getItem('petmessenger_setup') || '{}').animal) || 'bear'; } catch (e) { /* クマのまま */ }
-  return animal === 'cat' ? 'にゃ' : animal === 'dog' ? 'わん' : 'よ';
+  return animal === 'cat' ? 'にゃ' : animal === 'dog' ? 'わん' : 'よ'; // もちは「よ」
 }
 
 // 手紙やメモの画面を出す・閉じる（memo = ペットのメモのときは、紙の見た目を変える）
@@ -386,7 +386,7 @@ function startDelivery(to, deliver) {
   const note = document.getElementById('deliveryNote');
   const text = document.getElementById('deliveryText');
   const toName = to === 'みんな' || to === 'だれか' ? to : to + 'さん';
-  document.getElementById('deliveryEmoji').textContent = setup.animal === 'cat' ? '🐱' : setup.animal === 'dog' ? '🐶' : '🐻';
+  document.getElementById('deliveryEmoji').textContent = setup.animal === 'cat' ? '🐱' : setup.animal === 'dog' ? '🐶' : setup.animal === 'mochi' ? '⚪' : '🐻';
   text.textContent = `${toName}へ とどけに いってくる${petEnding()}！`;
   note.classList.add('show');
   mobileShowRoom(document.querySelector('.mobile-nav button')); // スマホでは、出かけるところが見えるように 部屋の画面にする
