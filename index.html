@@ -553,6 +553,10 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
         style="background:rgba(255,255,255,0.08); border:3px solid transparent; border-radius:16px; padding:12px 15px; cursor:pointer; font-size:30px; transition:all 0.2s;">
         ⚪<div style="font-size:14px; color:#fff; margin-top:4px;">もち</div>
       </button>
+      <button class="animal-btn" data-animal="kumocchi" onclick="pickSetupAnimal(this)"
+        style="background:rgba(255,255,255,0.08); border:3px solid transparent; border-radius:16px; padding:12px 15px; cursor:pointer; font-size:30px; transition:all 0.2s;">
+        ☁️<div style="font-size:14px; color:#fff; margin-top:4px;">くもっち</div>
+      </button>
     </div>
     <p style="color:rgba(255,255,255,0.5); font-size:14px; margin-bottom:6px;">ペットの なまえ</p>
     <input type="text" id="setupName" aria-label="ペットの なまえ" placeholder="なまえ" value="ミハル"
@@ -631,17 +635,18 @@ moveOldStore();
 <script src="pet_cat.js"></script>
 <script src="pet_dog.js"></script>
 <script src="pet_mochi.js?v=20261226"></script>
+<script src="pet_kumocchi.js?v=3"></script>
 <script src="room_furniture.js"></script>
 <script src="window_view.js"></script>
-<script src="room.js?v=20261226"></script>
+<script src="room.js?v=kumocchi2"></script>
 <script src="bath_room.js"></script>
 <script src="window_look.js"></script>
-<script src="room_still.js?v=20261226b"></script>
-<script src="pet.js?v=20261226b"></script>
+<script src="room_still.js?v=kumocchi2"></script>
+<script src="pet.js?v=kumocchi2"></script>
 <script src="pet_memo.js?v=20261226b"></script>
-<script src="guide.js?v=20261226b"></script>
+<script src="guide.js?v=kumocchi2"></script>
 <script src="guide_letters.js?v=20261226b"></script>
-<script src="mail.js?v=20261226b"></script>
+<script src="mail.js?v=kumocchi2"></script>
 <script>
 // モバイルナビ切替
 function mobileShowRoom(btn) {
@@ -901,6 +906,12 @@ function pickSetupCustomColor(hex) {
   updateSetupPreview();
 }
 function pickSetupAnimal(btn) {
+  const nameField = document.getElementById('setupName');
+  if (btn.dataset.animal === 'kumocchi' && (!nameField.value.trim() || nameField.value === 'ミハル')) {
+    nameField.value = 'くもっち';
+  } else if (setupAnimal === 'kumocchi' && btn.dataset.animal !== 'kumocchi' && nameField.value === 'くもっち') {
+    nameField.value = 'ミハル';
+  }
   setupAnimal = btn.dataset.animal;
   updateSetupColors();
   document.querySelectorAll('.animal-btn').forEach(b => b.style.borderColor = 'transparent');
@@ -908,18 +919,18 @@ function pickSetupAnimal(btn) {
   updateSetupPreview();
 }
 // どうぶつに合わせて、色の候補を出し入れする。選んでいた色が使えなくなったら、はじめの色に戻す
-// もちはクリーム色固定なので、色の候補そのものを出さない
+// もちとくもっちは色が固定なので、色の候補は出さない
 function updateSetupColors() {
-  const isMochi = setupAnimal === 'mochi';
+  const fixedColor = { mochi: '#f0dfc2', kumocchi: '#e8eaf9' }[setupAnimal];
   const skip = setupAnimal === 'bear' ? BEAR_SKIP_COLOR : '';
-  document.querySelectorAll('.color-btn').forEach((b) => { b.style.display = (isMochi || b.dataset.color === skip) ? 'none' : ''; });
-  document.getElementById('setupColorLabel').style.display = isMochi ? 'none' : '';
-  document.getElementById('setupCustomColorRow').style.display = isMochi ? 'none' : 'flex';
-  if (isMochi) {
-    setupColor = window.MOCHI_COLOR || '#f0dfc2';
+  document.querySelectorAll('.color-btn').forEach((b) => { b.style.display = (fixedColor || b.dataset.color === skip) ? 'none' : ''; });
+  document.getElementById('setupColorLabel').style.display = fixedColor ? 'none' : '';
+  document.getElementById('setupCustomColorRow').style.display = fixedColor ? 'none' : 'flex';
+  if (fixedColor) {
+    setupColor = fixedColor;
     document.getElementById('setupCustomColor').value = setupColor;
-  } else if (setupColor.toLowerCase() === (window.MOCHI_COLOR || '#f0dfc2')) {
-    // もちから戻ってきたら、はじめの色に戻す
+  } else if (['#f0dfc2', '#e8eaf9'].includes(setupColor.toLowerCase())) {
+    // 固定色のペットから戻ったら、はじめの色に戻す
     setupColor = '#ffb347';
     document.getElementById('setupCustomColor').value = setupColor;
     document.querySelectorAll('.color-btn').forEach((b) => { b.style.borderColor = b.dataset.color === setupColor ? '#fff' : 'transparent'; });

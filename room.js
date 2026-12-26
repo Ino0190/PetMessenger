@@ -1191,6 +1191,7 @@ function petDarkColor(colorNum) {
 // しっぽを振る どうぶつ（ネコ・イヌ）は、しっぽの付け根の関節も返す（tail）
 function buildPetFromModel(parent, animal, colorNum) {
   // もちは形のデータではなく、pet_mochi.js がプリミティブで組み立てる（色はクリーム色固定）
+  if (animal === 'kumocchi' && typeof buildKumocchiPet === 'function') return buildKumocchiPet(parent);
   if (animal === 'mochi' && typeof buildMochiPet === 'function') return buildMochiPet(parent);
   if (PET_MODEL_OFF) return null;
   const model = window.PET_MODELS && window.PET_MODELS[animal];
