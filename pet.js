@@ -390,7 +390,7 @@ function startDelivery(to, deliver) {
   const note = document.getElementById('deliveryNote');
   const text = document.getElementById('deliveryText');
   const toName = to === 'みんな' || to === 'だれか' ? to : to + 'さん';
-  document.getElementById('deliveryEmoji').textContent = setup.animal === 'cat' ? '🐱' : setup.animal === 'dog' ? '🐶' : setup.animal === 'mochi' ? '⚪' : setup.animal === 'kumocchi' ? '☁️' : '🐻';
+  document.getElementById('deliveryEmoji').textContent = setup.animal === 'cat' ? '🐱' : setup.animal === 'dog' ? '🐶' : setup.animal === 'mochi' ? '⚪' : '🐻';
   text.textContent = `${toName}へ とどけに いってくる${petEnding()}！`;
   note.classList.add('show');
   mobileShowRoom(document.querySelector('.mobile-nav button')); // スマホでは、出かけるところが見えるように 部屋の画面にする

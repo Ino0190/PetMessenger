@@ -14,8 +14,8 @@ const STILL_FORCE = /[?&]3d=off(&|$)/.test(location.search);
 // 重ねて、選んだ色のペットを作る。
 const STILL_W = 1400, STILL_H = 1120;                 // 部屋の絵の大きさ
 const STILL_AT = [0.42, 0.62];                        // 画面に入りきらないとき、絵のどのあたりを見せるか（横・たて）
-const STILL_PET = { bear: [529.7, 592, 212, 289], cat: [527.3, 573, 218, 312.3], dog: [517.7, 605.3, 224, 275.7], mochi: [520.3, 598.7, 290.7, 281], kumocchi: [498, 579, 269, 269] }; // 部屋の絵の中で、ペットを置く所（左・上・幅・高さ）
-const STILL_EMOJI = { bear: '🐻', cat: '🐱', dog: '🐶', mochi: '⚪', kumocchi: '☁️' };
+const STILL_PET = { bear: [529.7, 592, 212, 289], cat: [527.3, 573, 218, 312.3], dog: [517.7, 605.3, 224, 275.7], mochi: [520.3, 598.7, 290.7, 281] }; // 部屋の絵の中で、ペットを置く所（左・上・幅・高さ）
+const STILL_EMOJI = { bear: '🐻', cat: '🐱', dog: '🐶', mochi: '⚪' };
 
 // ── 部屋を出す ──
 // 3Dの部屋を出す。出せないときは 静止画にする。どちらになっても、この後ろの用意（手紙など）は続ける
@@ -49,12 +49,6 @@ async function stillPet(animal, color) {
   const kind = STILL_PET[animal] ? animal : 'bear';
   const c = document.createElement('canvas'), g = c.getContext('2d');
   try {
-    if (kind === 'kumocchi') {
-      const img = await stillImage('kumocchi.svg');
-      c.width = c.height = 440;
-      g.drawImage(img, 0, 0, c.width, c.height);
-      return c;
-    }
     const img = await stillImage(kind + '.png'), w = img.width / 3, h = img.height;
     const put = (i, how) => { g.globalCompositeOperation = how; g.drawImage(img, w * i, 0, w, h, 0, 0, w, h); };
     c.width = w; c.height = h;
@@ -88,7 +82,7 @@ async function showStillRoom() {
   area.classList.add('still');
   c.style.objectPosition = STILL_AT[0] * 100 + '% ' + STILL_AT[1] * 100 + '%';
   c.setAttribute('role', 'img');
-  c.setAttribute('aria-label', (cfg.name || 'ミハル') + (animal === 'kumocchi' ? 'が へやに いる え' : 'が へやで てを ふっている え'));
+  c.setAttribute('aria-label', (cfg.name || 'ミハル') + 'が へやで てを ふっている え');
   window.addEventListener('resize', placeStillParts);
   // スマホでは、部屋とメールの どちらか片方しか見えないので、使えるほうのメールを 先に開く
   const nav = document.querySelectorAll('.mobile-nav button')[1];

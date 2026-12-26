@@ -8,7 +8,7 @@
 const GUIDE_UID = 'guide';
 const GUIDE_NAME = 'あんないやくの ハコブ';
 // 案内役は、自分のペットとは ちがう どうぶつ・ちがう色で来る（「ほかの だれかのペットが来た」と、見て分かるように）
-const GUIDE_ANIMALS = { bear: 'cat', cat: 'dog', dog: 'bear', mochi: 'cat', kumocchi: 'dog' };
+const GUIDE_ANIMALS = { bear: 'cat', cat: 'dog', dog: 'bear', mochi: 'cat' };
 const GUIDE_COLORS = ['#3d9fd6', '#e8437e', '#33a95e', '#8a5fdc', '#ffb347']; // この中から、自分のペットの色と いちばん はなれた色を選ぶ
 const GUIDE_FIRST_MS = 4500;         // 自分のペットが 部屋に入って落ち着くまで待つ
 const GUIDE_FORCE = /[?&]guide=1(&|$)/.test(location.search);      // 確かめ用: 案内役が もう一度来る
