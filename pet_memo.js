@@ -153,9 +153,10 @@ function buildMemoPaper() {
 }
 // 机の上の紙と、「メモがあるよ」の印を、いまの様子に合わせる
 function showMemoPaper() {
+  document.getElementById('memoBtn').setAttribute('aria-label', PET.name + 'の メモを よむ');
+  if (!room3D) { placeStillParts(); return; } // 静止画のときは、紙は置かずに、印だけを出す（room_still.js）
   if (!PET.memo || !roomGroup) return;
   if (!memoPaper) memoPaper = buildMemoPaper();
-  document.getElementById('memoBtn').setAttribute('aria-label', PET.name + 'の メモを よむ');
 }
 // 毎コマ: まだ読んでいないメモの上に、印を出しておく（room.js の animate が、描いた直後に呼ぶ）
 function updateMemoBtn() {
@@ -206,5 +207,5 @@ function checkPetMemo(awayMs) {
   const wrote = writePetMemo(awayMs);
   showMemoPaper();
   // だれかが来ていたら、そちらの知らせを先にする（印は出ているので、あとで気づける）
-  if (wrote) setTimeout(() => { if (!visitNow && !visitQueue.length) showToast('📝 ' + (ROOM_L && ROOM_L.kotatsu ? 'こたつ' : 'ちゃぶだい') + 'の うえに、' + PET.name + 'の メモが あるよ'); }, 2000);
+  if (wrote) setTimeout(() => { if (!visitNow && !visitQueue.length) showToast('📝 ' + (!room3D ? '' : (ROOM_L && ROOM_L.kotatsu ? 'こたつ' : 'ちゃぶだい') + 'の うえに、') + PET.name + 'の メモが あるよ'); }, 2000);
 }

@@ -201,7 +201,7 @@ function bringGuideLetter(letter, away) {
   };
   queueVisit(mail.id, mail, away); // 先に「持って来る途中」にしておく（渡すまで、部屋の封筒のボタンを出さないため）
   addLetter(mail);
-  if (away) return; // 部屋で待っていたときの知らせは、mail.js の startNextVisit が出す
+  if (away && room3D) return; // 部屋で待っていたときの知らせは、mail.js の startNextVisit が出す
   showToast('📬 ' + GUIDE_NAME + 'が てがみを とどけにきたよ！');
   if (typeof SFX !== 'undefined') SFX.play('mail');
 }
@@ -209,7 +209,8 @@ function bringGuideLetter(letter, away) {
 function checkGuidePost(opening) {
   if (postComing || typeof PET === 'undefined' || localStorage.getItem('petmessenger_guide') === 'wait') return; // 最初の一通が まだのとき
   // 画面が見えていない間、おでかけ・おふろの間、ほかのペットが来ている間は、あとにする
-  if (document.hidden || PET.delivering || bathGroup || visitNow || visitQueue.length || !petGroup || !petGroup.visible) return;
+  if (PET.delivering || bathGroup || visitNow || visitQueue.length) return;
+  if (room3D && (document.hidden || !petGroup || !petGroup.visible)) return; // 静止画のときは、受信箱に入れるだけなので、待たない
   const now = Date.now(), p = readPost();
   let make = null;
   if (p.wait && now >= p.due) make = () => guideReplyText(p);

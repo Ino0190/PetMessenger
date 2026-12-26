@@ -154,6 +154,7 @@ function visitsWaiting() { return visitQueue.length; }
 
 // メール1通分の訪問を、順番待ちに入れる。'now' = すぐ来る / 'here' = もう部屋にいる / 'queued' = 順番を待つ / '' = 来ない
 function queueVisit(id, msg, away) {
+  if (!room3D) return ''; // 静止画のときは、ペットは来ない。手紙は、受信の一覧で すぐに読める
   if (typeof visitorPetArrive !== 'function' || visitSeen.includes(id)) return '';
   const uid = msg.from || id;
   if (visitNow && visitNow.uid === uid) {
@@ -621,7 +622,7 @@ function renderMailList() {
       : displayFrom + 'から';
 
     return `
-      <div class="mail-item ${!m.read ? 'unread' : ''}" onclick="openMail('${currentTab}',${i})">
+      <div class="mail-item ${!m.read ? 'unread' : ''}" role="button" tabindex="0" onclick="openMail('${currentTab}',${i})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}">
         <div class="from">${esc(label)}</div>
         <div class="subject">${esc(m.subject)}</div>
         <div class="time">${esc(dateStr)}</div>

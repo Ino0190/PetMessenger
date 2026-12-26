@@ -67,7 +67,7 @@ function initGuide() {
   initGuidePost(); // ハコブとの文通（guide_letters.js）
   const arrived = readGuideLog().arrive;
   if (arrived && dayDiff(arrived, Date.now()) > 0) guideLog('again');
-  if (localStorage.getItem('petmessenger_guide') === 'wait') setTimeout(startGuide, GUIDE_FIRST_MS);
+  if (localStorage.getItem('petmessenger_guide') === 'wait') setTimeout(startGuide, room3D ? GUIDE_FIRST_MS : 0); // 静止画のときは、待たずに受信箱へ入れる
 }
 // 色あい（0〜360度の 色の輪の位置）
 function hueOf(hex) {
@@ -85,7 +85,7 @@ function guideLook() {
   return { animal, color: colors.sort((a, b) => gap(b) - gap(a))[0] };
 }
 function startGuide() {
-  if (document.hidden) { setTimeout(startGuide, 1000); return; }
+  if (room3D && document.hidden) { setTimeout(startGuide, 1000); return; } // 来るところを見せたいので、画面が見えるまで待つ
   // もう ほかの人のペットが来ていたら、案内はいらない（本物の一通のほうがよい）
   if (!GUIDE_FORCE && (visitsStarted || visitQueue.length)) { localStorage.setItem('petmessenger_guide', 'done'); return; }
   const look = guideLook();

@@ -54,6 +54,17 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
 }
 .zoom-btn.show { display: block; }
 
+/* 3Dが動かないとき（room_still.js）。部屋は静止画にして、手紙は使えることを 左上に出す */
+.room-area.still #roomCanvas { object-fit: cover; }
+.still-note {
+  position: absolute; left: 12px; top: 68px; z-index: 9; display: none; align-items: center; gap: 8px 12px; flex-wrap: wrap;
+  max-width: calc(100% - 76px); padding: 9px 14px; border-radius: 14px; background: rgba(20,20,40,0.85); color: #fff;
+  font-size: 15px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere;
+}
+.room-area.still .still-note { display: flex; }
+.still-note span span { display: inline-block; } /* せまい画面では、言葉の切れ目で折る */
+.still-note button { display: none; border: none; border-radius: 10px; background: #ec4899; color: #fff; padding: 0 14px; min-height: 40px; font-size: 15px; font-weight: 700; font-family: inherit; cursor: pointer; }
+
 /* 音を出す・消すボタン（上の帯のすぐ下、右はし） */
 .sound-btn {
   position: absolute; top: 68px; right: 12px; z-index: 10;
@@ -325,6 +336,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
   .pet-talk { height: 28px; padding: 0 11px; border-radius: 14px; gap: 4px; font-size: 14px; }
   .pet-talk i { width: 5px; height: 5px; }
   .sound-btn { top: 56px; width: 40px; height: 40px; font-size: 17px; }
+  .still-note button { display: block; } /* スマホでは、メールの画面が となりに見えていないので、開くボタンも出す */
   .zoom-btn { height: 40px; border-radius: 20px; padding: 0 14px; }
   /* おとなりの札: 右はしの スピーカーのボタン（40 + すきま）を よけた幅まで */
   .visitor-card { font-size: 14px; gap: 6px; padding: 8px 10px; max-width: calc(100% - 72px);
@@ -408,6 +420,8 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
       </div>
     </div>
     <canvas id="roomCanvas"></canvas>
+    <!-- 3Dが動かないときだけ出す（room_still.js） -->
+    <div class="still-note" id="stillNote"><span><span>ペットは うごけないけど、</span><span>てがみは つかえるよ</span></span><button type="button" onclick="openCompose()">✏️ てがみを かく</button></div>
     <div class="pet-reaction" id="petReaction" aria-hidden="true"></div>
     <div class="pet-reaction" id="visitorReaction" aria-hidden="true"></div>
     <div class="pet-talk" id="petTalk" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
@@ -462,11 +476,11 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
     </div>
     <div class="mail-list" id="mailList"></div>
     <div class="compose-area">
-      <select id="mailTo" style="width:100%; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.1);
+      <select id="mailTo" aria-label="あて先" style="width:100%; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.1);
         border-radius:10px; color:#fff; padding:12px 16px; font-size:18px; font-family:inherit; outline:none; margin-bottom:8px; cursor:pointer;">
         <option value="" disabled selected>あて先を えらんでね</option>
       </select>
-      <textarea id="mailBody" placeholder="メッセージを書いてね..."></textarea>
+      <textarea id="mailBody" aria-label="メッセージ" placeholder="メッセージを書いてね..."></textarea>
       <!-- あて先が 案内役のハコブのときだけ出す（guide_letters.js の updateGuideNote） -->
       <p class="guide-note" id="guideNote">ハコブは、この アプリの なかの あんないやくだよ。ほんとうの ひとは よんでいないよ。てがみは、この ブラウザの なかだけに のこるよ。</p>
       <button class="send-btn" onclick="sendMail()">📨 ミハルにおねがいする</button>
@@ -486,7 +500,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
 <!-- 手紙を開いた画面 -->
 <div class="letter-overlay" id="letterOverlay">
   <div class="letter-card">
-    <button class="close-letter" onclick="closeLetter()">✕</button>
+    <button class="close-letter" onclick="closeLetter()" aria-label="とじる">✕</button>
     <h3>📮 メール</h3>
     <div id="letterContent"></div>
   </div>
@@ -501,7 +515,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
 </div>
 
 <!-- トースト -->
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 
 <!-- ペットセットアップ画面。中の箱が 画面より高いとき（スマホ）に 上が切れないよう、上づめにしてある（画面に入るときは、箱の margin:auto で まん中に来る） -->
 <div id="setupOverlay" style="display:none; position:fixed; inset:0; background:rgba(26,26,46,0.97);
@@ -513,7 +527,7 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
     <p style="color:rgba(255,255,255,0.6); font-size:15px; margin-bottom:16px;">なまえと いろを えらんでね</p>
     <!-- あなたの名前 -->
     <p style="color:rgba(255,255,255,0.5); font-size:14px; margin-bottom:6px;">あなたの なまえ</p>
-    <input type="text" id="setupOwnerName" placeholder="たろう"
+    <input type="text" id="setupOwnerName" aria-label="あなたの なまえ" placeholder="たろう"
       style="width:100%; background:rgba(255,255,255,0.08); border:2px solid rgba(255,255,255,0.15);
       border-radius:12px; color:#fff; padding:12px 16px; font-size:20px; text-align:center;
       font-family:inherit; outline:none; margin-bottom:14px;">
@@ -541,18 +555,18 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
       </button>
     </div>
     <p style="color:rgba(255,255,255,0.5); font-size:14px; margin-bottom:6px;">ペットの なまえ</p>
-    <input type="text" id="setupName" placeholder="なまえ" value="ミハル"
+    <input type="text" id="setupName" aria-label="ペットの なまえ" placeholder="なまえ" value="ミハル"
       style="width:100%; background:rgba(255,255,255,0.08); border:2px solid rgba(255,255,255,0.15);
       border-radius:12px; color:#fff; padding:12px 16px; font-size:20px; text-align:center;
       font-family:inherit; outline:none; margin-bottom:14px;">
     <p id="setupColorLabel" style="color:rgba(255,255,255,0.5); font-size:14px; margin-bottom:6px;">いろ</p>
     <div id="setupColors" style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-bottom:12px;">
-      <button class="color-btn" data-color="#ffb347" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#ffb347;" onclick="pickSetupColor(this)"></button>
-      <button class="color-btn" data-color="#e8437e" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#e8437e;" onclick="pickSetupColor(this)"></button>
-      <button class="color-btn" data-color="#3d9fd6" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#3d9fd6;" onclick="pickSetupColor(this)"></button>
-      <button class="color-btn" data-color="#8a5fdc" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#8a5fdc;" onclick="pickSetupColor(this)"></button>
-      <button class="color-btn" data-color="#33a95e" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#33a95e;" onclick="pickSetupColor(this)"></button>
-      <button class="color-btn" data-color="#95603f" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#95603f;" onclick="pickSetupColor(this)"></button>
+      <button class="color-btn" data-color="#ffb347" aria-label="オレンジ" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#ffb347;" onclick="pickSetupColor(this)"></button>
+      <button class="color-btn" data-color="#e8437e" aria-label="ピンク" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#e8437e;" onclick="pickSetupColor(this)"></button>
+      <button class="color-btn" data-color="#3d9fd6" aria-label="あお" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#3d9fd6;" onclick="pickSetupColor(this)"></button>
+      <button class="color-btn" data-color="#8a5fdc" aria-label="むらさき" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#8a5fdc;" onclick="pickSetupColor(this)"></button>
+      <button class="color-btn" data-color="#33a95e" aria-label="みどり" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#33a95e;" onclick="pickSetupColor(this)"></button>
+      <button class="color-btn" data-color="#95603f" aria-label="ちゃいろ" style="width:40px;height:40px;border-radius:50%;border:3px solid transparent;cursor:pointer;background:#95603f;" onclick="pickSetupColor(this)"></button>
     </div>
     <div id="setupCustomColorRow" style="display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:12px;">
       <label style="color:rgba(255,255,255,0.5); font-size:14px;">じぶんで えらぶ</label>
@@ -571,6 +585,8 @@ body { background: #1a1a2e; font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<!-- three.js を読めなかったとき（通信が切れた・AIのブラウザが止めた）も、ほかのファイルは最後まで読めるようにする。3Dは使えないので、部屋は静止画になる（room_still.js） -->
+<script>if (!window.THREE) window.THREE = { Vector3: function () {} };</script>
 <!-- Firebase SDK (compat版 = グローバル firebase オブジェクト) -->
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
@@ -620,11 +636,12 @@ moveOldStore();
 <script src="room.js?v=20261226"></script>
 <script src="bath_room.js"></script>
 <script src="window_look.js"></script>
-<script src="pet.js?v=20261226"></script>
-<script src="pet_memo.js"></script>
-<script src="guide.js?v=20261226"></script>
-<script src="guide_letters.js?v=20261226"></script>
-<script src="mail.js?v=20261226"></script>
+<script src="room_still.js?v=20261226b"></script>
+<script src="pet.js?v=20261226b"></script>
+<script src="pet_memo.js?v=20261226b"></script>
+<script src="guide.js?v=20261226b"></script>
+<script src="guide_letters.js?v=20261226b"></script>
+<script src="mail.js?v=20261226b"></script>
 <script>
 // モバイルナビ切替
 function mobileShowRoom(btn) {
@@ -643,6 +660,7 @@ const BEAR_SKIP_COLOR = '#e8437e'; // クマのときは、色の候補に出さ
 let setupColor = '#ffb347';
 let setupAnimal = 'bear';
 let setupScene, setupCamera, setupRenderer, setupPetParts = [];
+let setupStill = false; // 3Dの見本を出せないので、静止画の見本にしているか（room_still.js の drawStillPreview）
 
 function initSetupPreview() {
   const canvas = document.getElementById('setupCanvas');
@@ -856,8 +874,18 @@ function animateSetup() {
   setupRenderer.render(setupScene, setupCamera);
 }
 
+function startSetupPreview() {
+  if (!STILL_FORCE) {
+    try { initSetupPreview(); return; } catch (e) { console.warn('[PetMessenger] 3Dの見本を出せないので、静止画にします:', e && e.message); }
+  }
+  setupScene = setupRenderer = null;
+  setupStill = true;
+  updateSetupPreview();
+}
+
 function updateSetupPreview() {
-  if (setupScene) buildSetupPet(setupColor, setupAnimal);
+  if (setupStill) drawStillPreview();
+  else if (setupScene) buildSetupPet(setupColor, setupAnimal);
 }
 
 function pickSetupColor(btn) {
@@ -912,22 +940,27 @@ function confirmSetup() {
   if (setupRenderer) { setupRenderer.dispose(); setupRenderer = null; }
   document.getElementById('setupOverlay').style.display = 'none';
   PET.name = name;
-  initRoom();
-  initPet();
-  initMail();
-  // ペットを非表示にしてからドアから入ってくる演出
-  if (typeof petGroup !== 'undefined' && petGroup) {
-    petGroup.visible = false;
-  }
-  setTimeout(() => {
-    if (typeof deliveryReturn === 'function') {
-      deliveryReturn();
+  startApp(true);
+}
+// 部屋と手紙を始める。ペットを決めた直後（first）も、次に開いたときも、ここから始める。
+// 前は、3Dの部屋を作れないと そこで止まって、手紙の用意（initMail）まで進まなかった。
+// いまは、1つが動かなくても ほかは動くように、1つずつ始める
+function startApp(first) {
+  const run = (start) => { try { start(); } catch (e) { console.error('[PetMessenger] 始められなかったもの:', start.name, e); } };
+  run(startRoom); // 3Dの部屋。出せないときは静止画にする（room_still.js）
+  run(initPet);
+  run(initMail);
+  if (first) {
+    // ペットを非表示にしてからドアから入ってくる演出
+    if (room3D && petGroup) {
+      petGroup.visible = false;
+      setTimeout(deliveryReturn, 800);
     }
-  }, 800);
-  // 案内役のペットが、最初の一通を届けに来る
-  reserveGuide();
-  initGuide();
-  initPetMemo();
+    // 案内役のペットが、最初の一通を届けに来る
+    run(reserveGuide);
+  }
+  run(initGuide);
+  run(initPetMemo);
 }
 function showSetup() {
   const overlay = document.getElementById('setupOverlay');
@@ -939,7 +972,7 @@ function showSetup() {
   const firstBtn = document.querySelector('.color-btn[data-color="#ffb347"]');
   if (firstBtn) firstBtn.style.borderColor = '#fff';
   // 3Dプレビュー初期化
-  setTimeout(() => initSetupPreview(), 50);
+  setTimeout(startSetupPreview, 50);
 }
 function resetPet() {
   clearOldStore();
@@ -973,11 +1006,7 @@ window.addEventListener('load', () => {
   if (!setup) {
     showSetup();
   } else {
-    initRoom();
-    initPet();
-    initMail();
-    initGuide();
-    initPetMemo();
+    startApp(false);
   }
 });
 </script>

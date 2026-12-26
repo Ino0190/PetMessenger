@@ -141,6 +141,7 @@ function petAction(action) {
     showToast(PET.name + 'は おでかけちゅう だよ');
     return;
   }
+  if (!room3D) { stillAction(action); return; } // 静止画のとき（room_still.js）
   // おけが出てから片付くまでは、ほかのことをさせない（おゆにしずんだ姿のまま、おふろを終わらせる）
   if (typeof bathGroup !== 'undefined' && bathGroup) {
     showToast(PET.name + 'は おふろちゅう だよ');
@@ -209,6 +210,7 @@ function onRoomClick(e) {
 
 // 自動行動
 function autoAction() {
+  if (!room3D) return; // 静止画のときは、ペットは動かない
   if (PET.delivering || (PET.state !== 'idle' && PET.state !== 'wander')) return;
   // 遊ぶモード中は自律行動しない
   if (typeof playMode !== 'undefined' && playMode) return;
@@ -372,7 +374,9 @@ function closeLetter() {
 // deliver は、本当に届ける処理（mail.js）。届いたら 知らせの文、届かなかったら null を返す
 const DELIVER_ARRIVE_MS = 4000; // 部屋を出てから、相手に届けるまで。相手の部屋では、窓の外を通りすぎてから ドアに着く（room.js の PASSER_SEC）
 const DELIVER_LIMIT_MS = 6000;  // 通信がおそいとき、これだけ待ったら いったん帰ってくる
+const DELIVER_LATEST_MS = 25000; // 部屋の動きが止まっていても（画面が見えていない・とてもおそい）、頼まれてから これだけたったら届ける
 function startDelivery(to, deliver) {
+  if (!room3D) { deliverWithoutRoom(deliver); return; } // 静止画のとき（room_still.js）。届けに行く動きは しないで、すぐに届ける
   if (typeof playMode !== 'undefined' && playMode) exitPlayMode();
   if (pettingMode) exitPettingMode();
   // 寝ていたら起こす
@@ -391,6 +395,11 @@ function startDelivery(to, deliver) {
   note.classList.add('show');
   mobileShowRoom(document.querySelector('.mobile-nav button')); // スマホでは、出かけるところが見えるように 部屋の画面にする
 
+  // 本当に届ける処理は、1回だけ呼ぶ（部屋の動きが先に進んでも、下の時間切れが先に来ても、2通にならないように）
+  let sent = null;
+  const send = () => sent || (sent = deliver());
+  const latest = setTimeout(send, DELIVER_LATEST_MS);
+
   // 3D演出: ドアに歩いて出ていく
   deliveryWalkToDoor(async () => {
     // 部屋を出たことを、同じURLの人に知らせる（その人たちの窓の外を、このペットが通る。mail.js の markPetOut）
@@ -401,7 +410,8 @@ function startDelivery(to, deliver) {
     await waitMs(DELIVER_ARRIVE_MS);
 
     let back = false; // もう帰ってきたか
-    const job = deliver().then((msg) => {
+    clearTimeout(latest);
+    const job = send().then((msg) => {
       if (back && msg) showToast(msg); // 帰ってきたあとで、やっと届いた
       return msg;
     });
